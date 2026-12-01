@@ -36,7 +36,7 @@ final class PluginApiClassLoader extends ClassLoader {
             "org.hibernate.",
             "org.flywaydb.",
             "com.zaxxer.hikari.",
-            "sun.misc.Unsafe",
+            "sun.",
             "jdk.internal."
     );
 
@@ -45,7 +45,6 @@ final class PluginApiClassLoader extends ClassLoader {
             "org.slf4j.",
             "java.",
             "javax.",
-            "sun.",
             "jdk."
     );
 

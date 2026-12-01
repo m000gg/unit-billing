@@ -85,6 +85,7 @@ final class PluginMessages {
             tags.add(locale.getLanguage());
         }
         tags.add(defaultLang);
+        tags.add("");
         return tags.stream()
                 .map(tag -> bundles.computeIfAbsent(tag, this::loadBundle))
                 .toList();
@@ -92,7 +93,8 @@ final class PluginMessages {
 
     private Properties loadBundle(String tag) {
         Properties props = new Properties();
-        URL url = loader.findResource(BASE + "_" + tag + ".properties");
+        String resource = tag.isEmpty() ? BASE + ".properties" : BASE + "_" + tag + ".properties";
+        URL url = loader.findResource(resource);
         if (url == null) {
             return props;
         }

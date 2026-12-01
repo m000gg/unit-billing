@@ -27,9 +27,11 @@ public sealed interface PluginPageResponse {
      * @param title       page title
      * @param body        HTML fragment; the core inserts it as it is, so the plugin must escape
      *                    every value it puts into it
-     * @param stylesheets paths of CSS files inside the plugin's {@code plugin-static/} folder,
-     *                    for example {@code /subscriptions.css}
-     * @param scripts     paths of JS files inside {@code plugin-static/}
+     * @param stylesheets host-relative stylesheet URLs served through the plugin asset endpoint,
+     *                    typically built from {@link PluginPageRequest#assetsBasePath()},
+     *                    for example {@code /plugin-assets/subscriptions/subscriptions.css}
+     * @param scripts     host-relative script URLs served through the plugin asset endpoint,
+     *                    typically built from {@link PluginPageRequest#assetsBasePath()}
      */
     record Html(String title, String body, List<String> stylesheets, List<String> scripts)
             implements PluginPageResponse {

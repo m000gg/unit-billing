@@ -48,6 +48,7 @@ public class PluginBytecodeValidator {
             "org/hibernate/",
             "org/flywaydb/",
             "com/zaxxer/hikari/",
+            "sun/",
             "jdk/internal/"
     );
 

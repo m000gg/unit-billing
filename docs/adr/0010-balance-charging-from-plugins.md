@@ -2,34 +2,36 @@
 
 ## Changelog
 
-| Version   | Date       | Description                                                                                                 | Status   | Authors                             |
-|-----------|------------|-------------------------------------------------------------------------------------------------------------|----------|-------------------------------------|
-| 1.0       | 2026-11-07 | Initial decision: `BalanceCharger` API, idempotency key in the ledger, pessimistic locking, own transaction | Proposed | [m000gg](https://github.com/m000gg) |
+| Version   | Date       | Description                                                                                                          | Status   | Authors                             |
+|-----------|------------|----------------------------------------------------------------------------------------------------------------------|----------|-------------------------------------|
+| 1.0       | 2026-11-07 | Initial decision: `BalanceCharger` API, idempotency key in the ledger, pessimistic locking, own transaction          | Proposed | [m000gg](https://github.com/m000gg) |
+| 1.1       | 2026-12-01 | Add multi-currency FX conversion via `PluginExchangeRateRegistry` and FX details in `ChargeResult` (#124 / PR #125) | Proposed | [m000gg](https://github.com/m000gg) |
 
 
 ---
 
 - Issue #107, #110, #111 ➔ PR #112
+- Issue #124 ➔ PR #125 (multi-currency FX support)
 
 ## Decision
 
-Plugins charge a subscriber's balance through `BalanceCharger`, a narrow interface in `unit-billing-plugin-api` (package `com.m000gg.plugin.api.command.balance`). A plugin obtains it from `PluginContext`. The core implements it in `DefaultBalanceCharger`, which translates API types into core types and delegates to a new method of `LedgerService`. `applyLedgerAction` stays private and is never exposed.
+Plugins charge a subscriber's balance through `BalanceCharger`, a narrow interface in `unit-billing-plugin-api` (package `com.m000gg.plugin.api.command.balance`). A plugin obtains it from `PluginContext`. The core implements it in `DefaultBalanceCharger`, which resolves the FX quote and delegates to `LedgerService`. `applyLedgerAction` stays private and is never exposed.
 
 The contract is:
 
-- A **request** carries the subscriber id, the amount in the base currency (must be greater than zero), an idempotency key, and a description.
-- A **result** carries a status, either `SUCCESS` or `INSUFFICIENT_FUNDS`, and, for `SUCCESS`, the id of the ledger entry.
-- Contract violations are exceptions, not results: a non-positive amount, an unknown subscriber, a subscriber whose currency differs from the base currency, or a key that was already used with a different subscriber or amount.
+- A **request** carries the subscriber id, the amount in the platform's base currency (must be greater than zero), an idempotency key, and a description.
+- A **result** carries a status, either `SUCCESS` or `INSUFFICIENT_FUNDS`, and, for `SUCCESS`, the id of the ledger entry together with `chargedAmount` (in the subscriber's currency), `chargedCurrency`, and `exchangeRate` (preserving the 2-argument constructor for compatibility).
+- Contract violations are exceptions, not results: a non-positive amount (or converted amount rounding to zero), an unknown subscriber, or a key reused with a different subscriber or base amount (`IllegalArgumentException`); an unconfigured base currency, an unavailable exchange rate for `baseCurrency -> userCurrency`, or a concurrent subscriber currency change (`IllegalStateException`).
 
-Idempotency is implemented with a nullable `idempotency_key` column on `ledger_entries` (Flyway migration V7) and a partial unique index over the non-null values. The key starts with the plugin id, for example `subscriptions:<subscriptionId>:<periodNo>`. A repeated call with the same key returns `SUCCESS` with the id of the existing entry; the balance is not deducted again and `BalanceChanged` is not published again. Manual operations (top-up, bill, correction, refund) do not use the key and leave it `NULL`.
+Idempotency is implemented with a nullable `idempotency_key` column on `ledger_entries` (Flyway migration V7) and a partial unique index over the non-null values. The key starts with the plugin id, for example `subscriptions:<subscriptionId>:<periodNo>`. A repeated call with the same key returns `SUCCESS` with the id of the existing entry and its stored `chargedAmount`, `chargedCurrency`, and `exchangeRate`; the balance is not deducted again and `BalanceChanged` is not published again. Manual operations (top-up, bill, correction, refund) do not use the key and leave it `NULL`.
 
-Concurrency is handled by loading the subscriber **by id inside the charging transaction** with a pessimistic write lock. The order of operations is: lock, look up the key, check the currency, check the funds, write the entry and the balance, publish the event. The funds check lives in a single method that compares against a minimum allowed balance (currently zero), so a future credit limit changes one place.
+Concurrency and FX resolution avoid holding database locks across exchange-rate lookups: `DefaultBalanceCharger` first checks idempotency, reads the subscriber's currency and platform base currency, and resolves the quote from `PluginExchangeRateRegistry` **before** starting the charging transaction. Inside `LedgerService.chargeForPlugin`, the subscriber is loaded **by id inside the charging transaction** with a pessimistic write lock. The order of operations inside the transaction is: lock, re-check the key, verify the subscriber's currency still matches the quoted currency, convert and round the amount (`HALF_UP`, scale 2), check the funds, write the entry and the balance, publish the event. The funds check lives in a single method that compares against a minimum allowed balance (currently zero), so a future credit limit changes one place.
 
 The charge runs in its own transaction (`REQUIRES_NEW`) and is committed when the call returns. Insufficient funds is returned as a result and never as an exception, so no transaction is marked rollback-only.
 
-In the ledger, a plugin charge is an entry of type `CHARGE`, so the existing refund works on it without changes. `performed_by_admin` is `NULL`, and `source` receives a new `EntrySource` value that marks plugin-originated entries. In this version the entry is written in the base currency: `user_currency = base_currency`, `exchange_rate = 1`, `amount_in_base_currency = amount`.
+In the ledger, a plugin charge is an entry of type `CHARGE`, so the existing refund works on it without changes. `performed_by_admin` is `NULL`, and `source` receives a new `EntrySource` value (`PLUGIN`) that marks plugin-originated entries. The entry stores `user_currency` (the subscriber's currency), `exchange_rate` and its source from `PluginExchangeRateRegistry`, `amount` (the converted amount deducted from the subscriber's balance), and `amount_in_base_currency` (`request.amount()`).
 
-`unit-billing-plugin-api` is released as version 0.2.0. The change is additive: new types and one new method of `PluginContext`; `BalanceChanged` is not modified.
+`unit-billing-plugin-api` initially introduced `BalanceCharger` in `0.2.0` and extended `ChargeResult` with FX fields in `0.2.4-SNAPSHOT`. The change is additive: new types, optional result details with the 2-argument constructor preserved, and one new method of `PluginContext`; `BalanceChanged` is not modified.
 
 ## Context
 
@@ -41,7 +43,7 @@ The existing ledger code does not fit automated charging as it is:
 - Insufficient funds is a normal outcome for a billing batch, which must suspend the subscription, not an error that aborts the run.
 - The core and the plugin commit in different transactions. If the plugin crashes after the core has committed the charge, it cannot know whether money has moved, so it must be able to repeat the call safely.
 - The balance cannot be negative today, but negative balances are planned.
-- The balance is stored in the subscriber's currency, so a charge in the base currency is only valid for subscribers whose currency equals the base currency.
+- The balance is stored in the subscriber's currency while plugin charges are denominated in the platform base currency, so cross-currency charges require FX conversion to the subscriber's currency before deduction.
 
 Three decisions need to remain explicit:
 
@@ -135,7 +137,7 @@ Three decisions need to remain explicit:
 
 The decision is limited in the following ways:
 
-- **Base currency only.** The charge is accepted only for subscribers whose currency equals the base currency; for others the call fails with an exception. Multi-currency charging is to be decided separately.
+- **Multi-currency conversion (#124 / PR #125, supersedes the initial base-currency-only limitation).** `BalanceCharger.charge` converts base-currency requests to the subscriber's currency using `PluginExchangeRateRegistry` before acquiring the row lock, rounds to 2 decimal places (`HALF_UP`), records the applied rate and source on the ledger entry, and exposes `chargedAmount`, `chargedCurrency`, and `exchangeRate` in `ChargeResult`. Unavailable exchange rates, unconfigured base currency, or concurrent subscriber currency changes fail with `IllegalStateException`.
 - **No permission model.** Any plugin can technically charge any subscriber and use any key prefix. The prefix is a convention, not an enforced rule.
 - **Refund.** The existing admin refund works on plugin charges because they have type `CHARGE`, but the plugin is not notified about it.
 - **Admin operations are not locked yet.** `applyTopUp`, `issueBill`, `applyCorrection` and `applyRefund` still check the balance on a pre-loaded entity. Moving them to the same locked load is a follow-up issue.

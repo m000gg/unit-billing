@@ -67,8 +67,17 @@ class PluginSqlValidatorTest {
             "DROP TABLE subscriptions",
             "SELECT 1; DELETE FROM core.admins",
             "SELECT set_config('search_path', 'core', true)",
+            "SELECT \"set_config\"('search_path', 'core', true)",
             "SELECT pg_read_file('/etc/passwd')",
-            "SELECT dblink('host=localhost', 'select 1')"
+            "SELECT \"pg_read_file\"('/etc/passwd')",
+            "SELECT dblink('host=localhost', 'select 1')",
+            "SELECT \"dblink\"('host=localhost', 'select 1')",
+            "SELECT nextval('core.some_sequence')",
+            "SELECT \"nextval\"('core.some_sequence')",
+            "SELECT setval('core.some_sequence', 1)",
+            "SELECT currval('core.some_sequence')",
+            "SELECT lastval()",
+            "SELECT to_regclass('core.application_users')"
     })
     void rejectsCrossSchemaOrDangerousRuntimeQueries(String sql) {
         assertThrows(PluginDatabaseException.class,
@@ -101,7 +110,11 @@ class PluginSqlValidatorTest {
             "SET search_path TO core;",
             "DO $$ BEGIN DELETE FROM core.admins; END $$;",
             "CREATE FUNCTION steal() RETURNS void AS $$ SELECT 1; $$ LANGUAGE SQL;",
-            "GRANT ALL ON SCHEMA core TO PUBLIC;"
+            "GRANT ALL ON SCHEMA core TO PUBLIC;",
+            "CREATE TABLE foo (id BIGINT DEFAULT nextval('core.some_sequence'));",
+            "ALTER TABLE items SET SCHEMA core;",
+            "ALTER TABLE items SET SCHEMA \"core\";",
+            "ALTER SEQUENCE items_seq SET SCHEMA core;"
     })
     void rejectsCrossSchemaOrPrivilegedMigrationSql(String sql) {
         assertThrows(PluginDatabaseException.class,

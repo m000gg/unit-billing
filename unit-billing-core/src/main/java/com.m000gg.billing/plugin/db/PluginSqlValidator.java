@@ -60,7 +60,11 @@ public class PluginSqlValidator {
 
     private static final Set<String> FORBIDDEN_FUNCTIONS = Set.of(
             "set_config", "current_setting", "query_to_xml", "query_to_json",
-            "cursor_to_xml", "table_to_xml"
+            "cursor_to_xml", "table_to_xml",
+            "nextval", "setval", "currval", "lastval",
+            "to_regclass", "to_regproc", "to_regprocedure", "to_regoper",
+            "to_regoperator", "to_regtype", "to_regnamespace", "to_regrole",
+            "to_regcollation"
     );
 
     private static final Set<String> RELATION_KEYWORDS = Set.of(
@@ -182,9 +186,16 @@ public class PluginSqlValidator {
                 throw new PluginDatabaseException(
                         "Forbidden SQL keyword '" + token.text() + "' in plugin migration");
             }
-            // Allow ALTER TABLE ... SET NOT NULL / SET DEFAULT, forbid SET search_path etc.
+            // Allow ALTER TABLE ... SET NOT NULL / SET DEFAULT, forbid SET search_path and ALTER ... SET SCHEMA.
             if ("set".equals(lower) && i == 0) {
                 throw new PluginDatabaseException("SET statements are not allowed in plugin migrations");
+            }
+            if ("alter".equals(verb)
+                    && "set".equals(lower)
+                    && i + 1 < tokens.size()
+                    && tokens.get(i + 1).type() == TokenType.WORD
+                    && "schema".equals(tokens.get(i + 1).lower())) {
+                throw new PluginDatabaseException("SET SCHEMA is not allowed in plugin migrations");
             }
         }
 
@@ -226,16 +237,18 @@ public class PluginSqlValidator {
                 continue;
             }
 
+            // Check function calls: word or quoted identifier followed by '('
+            if (current.isIdentifier()
+                    && i + 1 < tokens.size()
+                    && tokens.get(i + 1).type() == TokenType.LPAREN) {
+                if (isForbiddenFunction(current.lower())) {
+                    throw new PluginDatabaseException(
+                            "Forbidden SQL function '" + current.text() + "'");
+                }
+            }
+
             if (current.type() == TokenType.WORD) {
                 String lower = current.lower();
-
-                // Check function calls: word followed by '('
-                if (i + 1 < tokens.size() && tokens.get(i + 1).type() == TokenType.LPAREN) {
-                    if (isForbiddenFunction(lower)) {
-                        throw new PluginDatabaseException(
-                                "Forbidden SQL function '" + current.text() + "'");
-                    }
-                }
 
                 if ("from".equals(lower)) {
                     expectingRelation = true;
@@ -283,6 +296,14 @@ public class PluginSqlValidator {
                         throw new PluginDatabaseException(
                                 "Access to schema '" + current.text() + "' is not allowed; only '"
                                         + allowedSchema + "' is permitted");
+                    }
+
+                    Token member = tokens.get(i + 2);
+                    if (i + 3 < tokens.size()
+                            && tokens.get(i + 3).type() == TokenType.LPAREN
+                            && isForbiddenFunction(member.lower())) {
+                        throw new PluginDatabaseException(
+                                "Forbidden SQL function '" + member.text() + "'");
                     }
 
                     expectingRelation = false;

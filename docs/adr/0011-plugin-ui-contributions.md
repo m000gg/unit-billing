@@ -18,11 +18,11 @@ Plugins can extend the web interface in three ways. In all of them the core keep
 
 **2. Pages.** The core owns the routes `/admin/plugins/{pluginId}/**` and `/client/plugins/{pluginId}/**` (GET and POST only). It applies the existing security rules, checks CSRF, builds a request object (method, relative path, form parameters, current user id, locale, CSRF parameter name and token) and calls the page handler that the plugin registered for that area. The handler returns an HTML fragment with a title and optional stylesheets and scripts, a redirect to a relative path inside the plugin namespace, or an error status. The core wraps the fragment in its layout. The handler runs on the request thread with the plugin class loader as the thread context class loader. Exceptions are logged and answered with an error page. An unknown plugin gives 404, a stuck plugin gives 503.
 
-**3. Static assets.** A plugin stores its CSS and JS under `plugin-static/` in its JAR. The core serves them at `/plugin-assets/{pluginId}/{path}` to authenticated users only. It reads them only from that folder of the plugin class loader, rejects `..` and answers with `Cache-Control: no-cache`.
+**3. Static assets.** A plugin stores its CSS and JS under `plugin-static/` in its JAR. The core serves them at `/plugin-assets/{pluginId}/{path}` to authenticated users only. It reads them only from that folder of the plugin class loader, rejects `..` and answers with `Cache-Control: max-age=1 hour.`
 
 **Plugin id.** The id must match `[a-z0-9-]+` and is validated when the plugin starts, because it appears in URLs and in the prefix of idempotency keys (ADR0010).
 
-`unit-billing-plugin-api` is released as version 0.3.0 (an additive change).
+`unit-billing-plugin-api` is released as version 0.2.4 (an additive change).
 
 #### Context
 

@@ -57,7 +57,7 @@ Plugins debit a subscriber's balance through the `BalanceCharger` API (see ADR00
 - A key that was already used with a different subscriber or amount is rejected.
 - If the balance is too low, no entry is created and the caller receives an INSUFFICIENT_FUNDS result instead of an exception.
 - The key is used only to detect duplicates. It is not meant for reporting or filtering.
-- A plugin charge is denominated in the subscriber's own currency (exchange rate 1). Multi-currency charging is not supported yet.
+- A plugin charge is requested in the platform's base currency and converted to the subscriber's currency using the active exchange-rate provider; the converted amount and FX metadata are persisted on the ledger entry.
 
 ### Critical rule: balance can never go below zero
 

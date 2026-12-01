@@ -72,6 +72,12 @@ class PluginLoaderIsolationTest {
                     Class.forName("org.postgresql.Driver", false, classLoader));
             assertThrows(ClassNotFoundException.class, () ->
                     Class.forName("org.springframework.jdbc.core.JdbcTemplate", false, classLoader));
+            assertThrows(ClassNotFoundException.class, () ->
+                    Class.forName("sun.misc.Unsafe", false, classLoader));
+            assertThrows(ClassNotFoundException.class, () ->
+                    Class.forName("sun.reflect.ReflectionFactory", false, classLoader));
+            assertThrows(ClassNotFoundException.class, () ->
+                    Class.forName("jdk.internal.misc.Unsafe", false, classLoader));
         }
     }
 
@@ -82,7 +88,10 @@ class PluginLoaderIsolationTest {
             "org.postgresql.Driver",
             "com.m000gg.billing.ledger.LedgerService",
             "org.springframework.jdbc.core.JdbcTemplate",
-            "jakarta.persistence.EntityManager"
+            "jakarta.persistence.EntityManager",
+            "sun.misc.Unsafe",
+            "sun.reflect.ReflectionFactory",
+            "jdk.internal.misc.Unsafe"
     })
     void rejectsPluginJarReferencingForbiddenClass(String forbiddenBinaryName) throws Exception {
         byte[] badClass = ClassFile.of().build(

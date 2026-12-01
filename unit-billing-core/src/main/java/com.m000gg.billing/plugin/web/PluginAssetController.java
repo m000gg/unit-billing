@@ -67,6 +67,7 @@ public class PluginAssetController {
                             .cacheControl(
                                     CacheControl.maxAge(1, TimeUnit.HOURS)
                             )
+                            .cacheControl(CacheControl.noCache())
                             .body(bytes);
                 })
                 .orElseGet(() -> ResponseEntity.notFound().build());
