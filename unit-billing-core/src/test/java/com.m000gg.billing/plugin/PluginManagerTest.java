@@ -91,7 +91,7 @@ class PluginManagerTest {
     }
 
     private static PluginManager newEmptyManager() {
-        return new PluginManager(null, null, null, null, null, null, null);
+        return new PluginManager(null, null, null, null, null, null, null, null);
     }
 
     @Test
@@ -368,6 +368,7 @@ class PluginManagerTest {
         PluginManager manager = new PluginManager(
                 null,
                 new PluginProperties(),
+                null,
                 null,
                 directory,
                 registry,
