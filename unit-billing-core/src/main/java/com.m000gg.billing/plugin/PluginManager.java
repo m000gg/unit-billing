@@ -24,6 +24,7 @@ import com.m000gg.billing.plugin.db.PluginDatabaseFactory;
 import com.m000gg.billing.plugin.web.RenderedDashboardSection;
 import com.m000gg.plugin.api.Plugin;
 import com.m000gg.plugin.api.command.balance.BalanceCharger;
+import com.m000gg.plugin.api.command.balance.BalanceTopUp;
 import com.m000gg.plugin.api.db.PluginDatabase;
 import com.m000gg.plugin.api.event.BalanceChanged;
 import com.m000gg.plugin.api.query.fx.ExchangeRateDirectory;
@@ -72,6 +73,7 @@ public class PluginManager {
     private final UserDirectory userDirectory;
     private final PluginProperties pluginProperties;
     private final BalanceCharger balanceCharger;
+    private final BalanceTopUp balanceTopUp;
     private final ExchangeRateDirectory exchangeRateDirectory;
     private final PluginExchangeRateRegistry exchangeRateRegistry;
     private final PluginLoader pluginLoader = new PluginLoader();
@@ -187,6 +189,7 @@ public class PluginManager {
                     userDirectory,
                     settings,
                     balanceCharger,
+                    balanceTopUp,
                     database,
                     exchangeRateDirectory,
                     exchangeRateRegistry

@@ -18,6 +18,7 @@ package com.m000gg.billing.plugin.context;
 
 import com.m000gg.plugin.api.PluginContext;
 import com.m000gg.plugin.api.command.balance.BalanceCharger;
+import com.m000gg.plugin.api.command.balance.BalanceTopUp;
 import com.m000gg.plugin.api.db.PluginDatabase;
 import com.m000gg.plugin.api.event.BalanceChanged;
 import com.m000gg.plugin.api.query.fx.ExchangeRateDirectory;
@@ -39,6 +40,7 @@ public class DefaultPluginContext implements PluginContext {
     private final UserDirectory userDirectory;
     private final PluginSettings pluginSettings;
     private final BalanceCharger balanceCharger;
+    private final BalanceTopUp balanceTopUp;
     private final PluginDatabase pluginDatabase;
     private final ExchangeRateDirectory exchangeRateDirectory;
     private final PluginExchangeRateRegistry exchangeRateRegistry;
@@ -50,6 +52,7 @@ public class DefaultPluginContext implements PluginContext {
             UserDirectory userDirectory,
             PluginSettings pluginSettings,
             BalanceCharger balanceCharger,
+            BalanceTopUp balanceTopUp,
             PluginDatabase pluginDatabase,
             ExchangeRateDirectory exchangeRateDirectory,
             PluginExchangeRateRegistry exchangeRateRegistry
@@ -58,6 +61,7 @@ public class DefaultPluginContext implements PluginContext {
         this.userDirectory = userDirectory;
         this.pluginSettings = pluginSettings;
         this.balanceCharger = balanceCharger;
+        this.balanceTopUp = balanceTopUp;
         this.pluginDatabase = pluginDatabase;
         this.exchangeRateDirectory = exchangeRateDirectory;
         this.exchangeRateRegistry = exchangeRateRegistry;
@@ -109,6 +113,11 @@ public class DefaultPluginContext implements PluginContext {
     @Override
     public BalanceCharger balanceCharger() {
         return balanceCharger;
+    }
+
+    @Override
+    public BalanceTopUp balanceTopUp() {
+        return balanceTopUp;
     }
 
     @Override

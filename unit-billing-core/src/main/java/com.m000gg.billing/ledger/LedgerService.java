@@ -26,6 +26,9 @@ import com.m000gg.billing.subscribers.ApplicationUserRepository;
 import com.m000gg.plugin.api.command.balance.ChargeRequest;
 import com.m000gg.plugin.api.command.balance.ChargeResult;
 import com.m000gg.plugin.api.command.balance.ChargeStatus;
+import com.m000gg.plugin.api.command.balance.topup.TopUpRequest;
+import com.m000gg.plugin.api.command.balance.topup.TopUpResult;
+import com.m000gg.plugin.api.command.balance.topup.TopUpStatus;
 import com.m000gg.plugin.api.event.BalanceChangeDirection;
 import com.m000gg.plugin.api.event.BalanceChangeType;
 import com.m000gg.plugin.api.event.BalanceChanged;
@@ -218,4 +221,72 @@ public class LedgerService {
         applyLedgerAction(user, entry, request.amount(), false);
         return new ChargeResult(ChargeStatus.SUCCESS, entry.getId());
     }
+
+
+
+    /**
+     * Finds an existing plugin top-up based on the idempotency key.
+     *
+     * @param request the top-up request
+     * @return the existing top-up result, or empty if none exists
+     */
+    public Optional<TopUpResult> findExistingPluginTopUp(TopUpRequest request) {
+        Optional<LedgerEntry> existing = ledgerEntryRepository.findByIdempotencyKey(request.idempotencyKey());
+        if (existing.isEmpty()) {
+            return Optional.empty();
+        }
+        LedgerEntry entry = existing.get();
+        if (!entry.getSubscriberId().equals(request.subscriberId())
+                || entry.getAmount().compareTo(request.amount()) != 0
+                || !entry.getUserCurrency().equalsIgnoreCase(request.currency())) {
+            throw new IllegalArgumentException("Idempotency key reused with different subscriber, amount, or currency");
+        }
+        return Optional.of(new TopUpResult(TopUpStatus.SUCCESS, entry.getId(), entry.getAmount(), entry.getUserCurrency(), entry.getExchangeRate()));
+    }
+
+    /**
+     * Performs a top-up operation for a plugin.
+     *
+     * @param request the top-up request
+     * @param expectedUserCurrency the expected user currency
+     * @param baseCurrency the base currency
+     * @param exchangeRate the exchange rate
+     * @param exchangeRateSource the exchange rate source
+     * @return the top-up result
+     */
+    @Transactional(Transactional.TxType.REQUIRES_NEW)
+    public TopUpResult topUpForPlugin(TopUpRequest request, String expectedUserCurrency, String baseCurrency, BigDecimal exchangeRate, String exchangeRateSource) {
+        if (exchangeRate == null || exchangeRate.signum() <= 0) {
+            throw new IllegalArgumentException("Exchange rate must be positive");
+        }
+        ApplicationUser user = applicationUserRepository.findByIdForUpdate(request.subscriberId())
+                .orElseThrow(() -> new IllegalArgumentException("Unknown subscriber: " + request.subscriberId()));
+
+        Optional<TopUpResult> existing = findExistingPluginTopUp(request);
+        if (existing.isPresent()) {
+            return existing.get();
+        }
+
+        if (!user.getUserCurrency().equalsIgnoreCase(expectedUserCurrency)) {
+            throw new IllegalStateException("Subscriber currency changed concurrently for " + request.subscriberId());
+        }
+        if (!user.getUserCurrency().equalsIgnoreCase(request.currency())) {
+            throw new IllegalArgumentException(
+                    "Top-up currency " + request.currency()
+                            + " does not match subscriber currency " + user.getUserCurrency());
+        }
+
+        BigDecimal amountInBaseCurrency = user.getUserCurrency().equalsIgnoreCase(baseCurrency)
+                ? request.amount()
+                : request.amount().divide(exchangeRate, 4, RoundingMode.HALF_UP);
+
+        LedgerEntry entry = ledgerMapper.createLedgerEntryFromTopUpRequest(request, user.getUserCurrency(), baseCurrency, request.amount(),
+                amountInBaseCurrency, exchangeRate, exchangeRateSource);
+        applyLedgerAction(user, entry, request.amount(), true);
+
+        return new TopUpResult(TopUpStatus.SUCCESS, entry.getId(),
+                entry.getAmount(), entry.getUserCurrency(), entry.getExchangeRate());
+    }
+
+
 }
