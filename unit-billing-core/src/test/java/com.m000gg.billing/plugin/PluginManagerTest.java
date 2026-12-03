@@ -18,6 +18,7 @@ package com.m000gg.billing.plugin;
 
 import com.m000gg.billing.plugin.context.DefaultExchangeRateDirectory;
 import com.m000gg.billing.plugin.context.PluginExchangeRateRegistry;
+import com.m000gg.billing.plugin.context.PluginPaymentMethodRegistry;
 import com.m000gg.billing.plugin.db.PluginDatabaseFactory;
 import com.m000gg.billing.settings.SystemSettingService;
 import com.m000gg.plugin.api.db.PluginDatabase;
@@ -42,6 +43,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 
@@ -353,6 +355,15 @@ class PluginManagerTest {
             ExchangeRateDirectory directory,
             PluginExchangeRateRegistry registry
     ) throws ReflectiveOperationException {
+        return newManagerWithRegistries(pluginDirectory, directory, registry, null);
+    }
+
+    private static PluginManager newManagerWithRegistries(
+            Path pluginDirectory,
+            ExchangeRateDirectory directory,
+            PluginExchangeRateRegistry registry,
+            PluginPaymentMethodRegistry paymentMethodRegistry
+    ) throws ReflectiveOperationException {
         PluginMigrationRunner noOpMigrations = new PluginMigrationRunner(null, null) {
             @Override
             public int migrate(String pluginId, ClassLoader pluginClassLoader) {
@@ -374,10 +385,11 @@ class PluginManagerTest {
                 registry,
                 noOpMigrations,
                 noOpDatabaseFactory,
-                null
+                paymentMethodRegistry
         );
         setField(manager, "pluginDirectory", pluginDirectory.toString());
         setField(manager, "eventQueueCapacity", 4);
+        setField(manager, "defaultLocale", "en");
         return manager;
     }
 
@@ -414,9 +426,9 @@ class PluginManagerTest {
             jarOut.write((className + "\n").getBytes(StandardCharsets.UTF_8));
             jarOut.closeEntry();
 
-            for (Map.Entry<String, String> resource : resources.entrySet()) {
-                jarOut.putNextEntry(new JarEntry(resource.getKey()));
-                jarOut.write(resource.getValue().getBytes(StandardCharsets.UTF_8));
+            for (Map.Entry<String, String> entry : resources.entrySet()) {
+                jarOut.putNextEntry(new JarEntry(entry.getKey()));
+                jarOut.write(entry.getValue().getBytes(StandardCharsets.UTF_8));
                 jarOut.closeEntry();
             }
 
@@ -608,5 +620,156 @@ class PluginManagerTest {
         PluginManager manager = newEmptyManager();
 
         assertTrue(manager.readAsset("unknown", "style.css").isEmpty());
+    }
+
+    @Test
+    void paymentMethodsAreEmptyWhenNoPluginsOrRegistry() {
+        PluginManager manager = newEmptyManager();
+
+        assertTrue(manager.getPaymentMethods(UUID.randomUUID(), Locale.ENGLISH).isEmpty());
+    }
+
+    @Test
+    void getPaymentMethodsLocalizesSortsFiltersByAdminHandlerAndUnregistersOnStop() throws Exception {
+        Path pluginDirectory = Files.createDirectories(tempDir.resolve("payment-plugins"));
+        buildPluginJar(
+                pluginDirectory.resolve("a-alpha-pay.jar"),
+                "com.example.pay.AlphaPayPlugin",
+                """
+                package com.example.pay;
+
+                import com.m000gg.plugin.api.Plugin;
+                import com.m000gg.plugin.api.PluginContext;
+                import com.m000gg.plugin.api.spi.payment.PaymentMethod;
+                import com.m000gg.plugin.api.ui.PluginPageResponse;
+
+                public class AlphaPayPlugin implements Plugin {
+                    @Override
+                    public String getId() {
+                        return "alpha-pay";
+                    }
+
+                    @Override
+                    public void onEnable(PluginContext context) {
+                        context.ui().registerAdminPages(req -> PluginPageResponse.html("Pay", "<p>ok</p>"));
+                        context.registerPaymentMethod(new PaymentMethod("card", "{{i18n:method.card}}", "/topup/card"));
+                        context.registerPaymentMethod(new PaymentMethod("terminal", "{{i18n:method.terminal}}", "/topup/terminal"));
+                    }
+
+                    @Override
+                    public void onDisable() {
+                    }
+                }
+                """,
+                Map.of(
+                        "i18n/messages_en.properties", "method.card=Zebra Card\nmethod.terminal=Alpha Terminal\n",
+                        "i18n/messages_uk.properties", "method.card=Картка\nmethod.terminal=Термінал\n"
+                )
+        );
+        buildPluginJar(
+                pluginDirectory.resolve("b-no-admin-ui.jar"),
+                "com.example.pay.NoUiPayPlugin",
+                """
+                package com.example.pay;
+
+                import com.m000gg.plugin.api.Plugin;
+                import com.m000gg.plugin.api.PluginContext;
+                import com.m000gg.plugin.api.spi.payment.PaymentMethod;
+
+                public class NoUiPayPlugin implements Plugin {
+                    @Override
+                    public String getId() {
+                        return "no-ui-pay";
+                    }
+
+                    @Override
+                    public void onEnable(PluginContext context) {
+                        context.registerPaymentMethod(new PaymentMethod("hidden", "Hidden Pay", "/hidden"));
+                    }
+
+                    @Override
+                    public void onDisable() {
+                    }
+                }
+                """
+        );
+
+        PluginPaymentMethodRegistry paymentRegistry = new PluginPaymentMethodRegistry();
+        PluginManager manager = newManagerWithRegistries(pluginDirectory, null, null, paymentRegistry);
+
+        manager.startPlugins();
+        try {
+            UUID userId = UUID.randomUUID();
+            List<PluginManager.PaymentMethodItem> english = manager.getPaymentMethods(userId, Locale.ENGLISH);
+            assertEquals(List.of(
+                    new PluginManager.PaymentMethodItem(
+                            "alpha-pay",
+                            "terminal",
+                            "Alpha Terminal",
+                            "/admin/plugins/alpha-pay/topup/terminal?userId=" + userId
+                    ),
+                    new PluginManager.PaymentMethodItem(
+                            "alpha-pay",
+                            "card",
+                            "Zebra Card",
+                            "/admin/plugins/alpha-pay/topup/card?userId=" + userId
+                    )
+            ), english);
+
+            List<PluginManager.PaymentMethodItem> ukrainian = manager.getPaymentMethods(userId, Locale.of("uk"));
+            assertEquals(List.of("Картка", "Термінал"),
+                    ukrainian.stream().map(PluginManager.PaymentMethodItem::title).toList());
+        } finally {
+            manager.stopPlugins();
+        }
+
+        assertTrue(paymentRegistry.getAll().isEmpty());
+        assertTrue(manager.getPaymentMethods(UUID.randomUUID(), Locale.ENGLISH).isEmpty());
+    }
+
+    @Test
+    void failedPluginStartUnregistersRegisteredPaymentMethods() throws Exception {
+        Path pluginDirectory = Files.createDirectories(tempDir.resolve("broken-payment-plugins"));
+        buildPluginJar(
+                pluginDirectory.resolve("broken-pay.jar"),
+                "com.example.pay.BrokenPayPlugin",
+                """
+                package com.example.pay;
+
+                import com.m000gg.plugin.api.Plugin;
+                import com.m000gg.plugin.api.PluginContext;
+                import com.m000gg.plugin.api.spi.payment.PaymentMethod;
+                import com.m000gg.plugin.api.ui.PluginPageResponse;
+
+                public class BrokenPayPlugin implements Plugin {
+                    @Override
+                    public String getId() {
+                        return "broken-pay";
+                    }
+
+                    @Override
+                    public void onEnable(PluginContext context) {
+                        context.ui().registerAdminPages(req -> PluginPageResponse.html("Broken", "<p>fail</p>"));
+                        context.registerPaymentMethod(new PaymentMethod("broken", "Broken", "/broken"));
+                        throw new IllegalStateException("boom");
+                    }
+
+                    @Override
+                    public void onDisable() {
+                    }
+                }
+                """
+        );
+
+        PluginPaymentMethodRegistry paymentRegistry = new PluginPaymentMethodRegistry();
+        PluginManager manager = newManagerWithRegistries(pluginDirectory, null, null, paymentRegistry);
+
+        manager.startPlugins();
+        try {
+            assertTrue(paymentRegistry.getAll().isEmpty());
+            assertTrue(manager.getPaymentMethods(UUID.randomUUID(), Locale.ENGLISH).isEmpty());
+        } finally {
+            manager.stopPlugins();
+        }
     }
 }
