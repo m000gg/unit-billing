@@ -60,7 +60,11 @@ public class PluginSqlValidator {
 
     private static final Set<String> FORBIDDEN_FUNCTIONS = Set.of(
             "set_config", "current_setting", "query_to_xml", "query_to_json",
-            "cursor_to_xml", "table_to_xml",
+            "query_to_xmlschema", "query_to_xml_and_xmlschema",
+            "cursor_to_xml", "cursor_to_xmlschema",
+            "table_to_xml", "table_to_xmlschema", "table_to_xml_and_xmlschema",
+            "schema_to_xml", "schema_to_xmlschema", "schema_to_xml_and_xmlschema",
+            "database_to_xml", "database_to_xmlschema", "database_to_xml_and_xmlschema",
             "nextval", "setval", "currval", "lastval",
             "to_regclass", "to_regproc", "to_regprocedure", "to_regoper",
             "to_regoperator", "to_regtype", "to_regnamespace", "to_regrole",
@@ -311,6 +315,11 @@ public class PluginSqlValidator {
                     continue;
                 }
 
+                if (expectingRelation && current.lower().startsWith("pg_")) {
+                    throw new PluginDatabaseException(
+                            "Access to system catalog relation '" + current.text() + "' is not allowed");
+                }
+
                 expectingRelation = false;
             } else {
                 expectingRelation = false;
@@ -457,6 +466,12 @@ public class PluginSqlValidator {
                     tokens.add(new Token(TokenType.STRING_LITERAL, "$$"));
                     continue;
                 }
+            }
+
+            // Reject PostgreSQL Unicode-escaped identifiers before tokenizing their prefix.
+            if ((c == 'U' || c == 'u') && i + 2 < len
+                    && sql.charAt(i + 1) == '&' && sql.charAt(i + 2) == '"') {
+                throw new PluginDatabaseException("Unicode-escaped SQL identifiers are not allowed");
             }
 
             // Quoted identifier: "..."

@@ -63,6 +63,10 @@ public class PluginBytecodeValidator {
 
     public void validateJar(Path jarPath) throws IOException {
         try (JarFile jarFile = new JarFile(jarPath.toFile())) {
+            var manifest = jarFile.getManifest();
+            if (manifest != null && manifest.getMainAttributes().getValue("Class-Path") != null) {
+                throw new SecurityException("Plugin JAR must not declare a manifest Class-Path");
+            }
             Enumeration<JarEntry> entries = jarFile.entries();
             while (entries.hasMoreElements()) {
                 JarEntry entry = entries.nextElement();
