@@ -23,6 +23,9 @@ import com.m000gg.billing.ledger.exception.InvalidRefundTargetException;
 import com.m000gg.billing.ledger.exception.RefundExceedsOriginalChargeException;
 import com.m000gg.billing.subscribers.ApplicationUser;
 import com.m000gg.billing.subscribers.ApplicationUserRepository;
+import com.m000gg.plugin.api.command.balance.ChargeRequest;
+import com.m000gg.plugin.api.command.balance.ChargeResult;
+import com.m000gg.plugin.api.command.balance.ChargeStatus;
 import com.m000gg.plugin.api.event.BalanceChangeDirection;
 import com.m000gg.plugin.api.event.BalanceChangeType;
 import com.m000gg.plugin.api.event.BalanceChanged;
@@ -38,6 +41,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -185,5 +189,62 @@ public class LedgerService {
                 entry,
                 refundableChargeIds.contains(entry.getId())
         ));
+    }
+
+    /**
+     * Checks whether a plugin charge with the same idempotency key already exists.
+     */
+    public Optional<ChargeResult> findExistingPluginCharge(ChargeRequest request) {
+        Optional<LedgerEntry> existing = ledgerEntryRepository.findByIdempotencyKey(request.idempotencyKey());
+        if (existing.isEmpty()) {
+            return Optional.empty();
+        }
+        LedgerEntry entry = existing.get();
+        if (!entry.getSubscriberId().equals(request.subscriberId())
+                || entry.getAmountInBaseCurrency().compareTo(request.amount()) != 0) {
+            throw new IllegalArgumentException("Idempotency key reused with different subscriber or amount");
+        }
+        return Optional.of(new ChargeResult(
+                ChargeStatus.SUCCESS,
+                entry.getId(),
+                entry.getAmount(),
+                entry.getUserCurrency(),
+                entry.getExchangeRate()
+        ));
+    }
+
+    /**
+     * Charges a subscriber on behalf of a plugin using a pre-resolved exchange rate.
+     * Runs in its own transaction, which is committed when the method returns.
+     * Insufficient funds is a regular outcome, not an exception.
+     */
+    @Transactional(Transactional.TxType.REQUIRES_NEW)
+    public ChargeResult chargeForPlugin(ChargeRequest request, String expectedUserCurrency, String baseCurrency, BigDecimal exchangeRate, String exchangeRateSource) {
+        ApplicationUser user = applicationUserRepository.findByIdForUpdate(request.subscriberId())
+                .orElseThrow(() -> new IllegalArgumentException("Unknown subscriber: " + request.subscriberId()));
+
+        Optional<ChargeResult> existing = findExistingPluginCharge(request);
+        if (existing.isPresent()) {
+            return existing.get();
+        }
+
+        if (!user.getUserCurrency().equalsIgnoreCase(expectedUserCurrency)) {
+            throw new IllegalStateException("Subscriber currency changed concurrently for " + request.subscriberId());
+        }
+
+        BigDecimal amountInUserCurrency = request.amount()
+                .multiply(exchangeRate)
+                .setScale(2, RoundingMode.HALF_UP);
+        if (amountInUserCurrency.signum() <= 0) {
+            throw new IllegalArgumentException("Converted charge amount must be greater than zero");
+        }
+
+        if (amountInUserCurrency.compareTo(user.getBalance()) > 0) {
+            return new ChargeResult(ChargeStatus.INSUFFICIENT_FUNDS, null);
+        }
+
+        LedgerEntry entry = ledgerMapper.createLedgerEntryFromChargeRequest(request, user.getUserCurrency(), baseCurrency, amountInUserCurrency, exchangeRate, exchangeRateSource);
+        applyLedgerAction(user, entry, amountInUserCurrency, false);
+        return new ChargeResult(ChargeStatus.SUCCESS, entry.getId(), entry.getAmount(), entry.getUserCurrency(), entry.getExchangeRate());
     }
 }
