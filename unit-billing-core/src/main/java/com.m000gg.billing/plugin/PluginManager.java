@@ -16,10 +16,7 @@
 
 package com.m000gg.billing.plugin;
 
-import com.m000gg.billing.plugin.context.DefaultPluginContext;
-import com.m000gg.billing.plugin.context.DefaultPluginSettings;
-import com.m000gg.billing.plugin.context.DefaultPluginUi;
-import com.m000gg.billing.plugin.context.PluginExchangeRateRegistry;
+import com.m000gg.billing.plugin.context.*;
 import com.m000gg.billing.plugin.db.PluginDatabaseFactory;
 import com.m000gg.billing.plugin.web.RenderedDashboardSection;
 import com.m000gg.plugin.api.Plugin;
@@ -30,6 +27,7 @@ import com.m000gg.plugin.api.event.BalanceChanged;
 import com.m000gg.plugin.api.query.fx.ExchangeRateDirectory;
 import com.m000gg.plugin.api.query.settings.PluginSettings;
 import com.m000gg.plugin.api.query.user.UserDirectory;
+import com.m000gg.plugin.api.spi.payment.PaymentMethod;
 import com.m000gg.plugin.api.ui.PluginPageHandler;
 import com.m000gg.plugin.api.ui.PluginPageRequest;
 import com.m000gg.plugin.api.ui.PluginPageResponse;
@@ -79,6 +77,7 @@ public class PluginManager {
     private final PluginLoader pluginLoader = new PluginLoader();
     private final PluginMigrationRunner pluginMigrationRunner;
     private final PluginDatabaseFactory pluginDatabaseFactory;
+    private final PluginPaymentMethodRegistry paymentMethodRegistry;
 
     private final ConcurrentMap<String, RunningPlugin> runningPlugins = new ConcurrentHashMap<>();
     private static final Pattern PLUGIN_ID_PATTERN = Pattern.compile("[a-z0-9-]+");
@@ -192,7 +191,8 @@ public class PluginManager {
                     balanceTopUp,
                     database,
                     exchangeRateDirectory,
-                    exchangeRateRegistry
+                    exchangeRateRegistry,
+                    paymentMethodRegistry
             );
 
             enableAttempted = true;
@@ -219,8 +219,10 @@ public class PluginManager {
 
             if (enableAttempted) {
                 unregisterFxProvider(pluginId);
+                unregisterPaymentMethod(pluginId);
                 disableAfterFailedStart(loaded.plugin(), jarPath);
                 unregisterFxProvider(pluginId);
+                unregisterPaymentMethod(pluginId);
             }
 
             closeQuietly(loaded);
@@ -442,6 +444,7 @@ public class PluginManager {
         if (removedActive) {
             runningPlugin.defaultPluginContext().deactivate();
             unregisterFxProvider(runningPlugin.id());
+            unregisterPaymentMethod(runningPlugin.id());
         }
 
         if (!shutdownWorker(runningPlugin.id(), runningPlugin.balanceEventWorker())) {
@@ -461,6 +464,7 @@ public class PluginManager {
         } finally {
             if (removedActive) {
                 unregisterFxProvider(runningPlugin.id());
+                unregisterPaymentMethod(runningPlugin.id());
             }
             closeQuietly(runningPlugin.loadedPlugin());
         }
@@ -569,6 +573,35 @@ public class PluginManager {
                 .toList();
     }
 
+    public List<PaymentMethodItem> getPaymentMethods(UUID userId, Locale locale) {
+        Objects.requireNonNull(userId, "userId must not be null");
+        if (paymentMethodRegistry == null) {
+            return List.of();
+        }
+        return paymentMethodRegistry.getAll()
+                .stream()
+                .map(entry -> {
+                    RunningPlugin runningPlugin = runningPlugins.get(entry.pluginId());
+                    if (runningPlugin == null
+                            || runningPlugin.defaultPluginContext().getPluginUi().getAdminPageHandler().isEmpty()) {
+                        return Optional.<PaymentMethodItem>empty();
+                    }
+                    PaymentMethod method = entry.method();
+                    return Optional.of(new PaymentMethodItem(
+                            entry.pluginId(),
+                            method.id(),
+                            runningPlugin.messages().apply(method.displayName(), locale, false),
+                            "/admin/plugins/" + entry.pluginId() + method.adminTopUpPath() + "?userId=" + userId
+                    ));
+                })
+                .flatMap(Optional::stream)
+                .sorted(Comparator.comparing(
+                        PaymentMethodItem::title,
+                        String.CASE_INSENSITIVE_ORDER
+                ))
+                .toList();
+    }
+
     public List<String> getClientPluginIds() {
         return runningPlugins.values()
                 .stream()
@@ -649,6 +682,12 @@ public class PluginManager {
         }
     }
 
+    private void unregisterPaymentMethod(String pluginId) {
+        if (paymentMethodRegistry != null && pluginId != null && !pluginId.isBlank()) {
+            paymentMethodRegistry.unregister(pluginId);
+        }
+    }
+
     private String dashboardAssetUrl(String pluginId, String path) {
         if (path == null || path.isBlank()
                 || path.startsWith("/")
@@ -715,6 +754,14 @@ public class PluginManager {
 
     public record ClientNavigationItem(
             String pluginId,
+            String title,
+            String href
+    ) {
+    }
+
+    public record PaymentMethodItem(
+            String pluginId,
+            String id,
             String title,
             String href
     ) {

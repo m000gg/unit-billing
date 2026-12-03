@@ -91,7 +91,7 @@ class PluginManagerTest {
     }
 
     private static PluginManager newEmptyManager() {
-        return new PluginManager(null, null, null, null, null, null, null, null);
+        return new PluginManager(null, null, null, null, null, null, null, null, null);
     }
 
     @Test
@@ -373,7 +373,8 @@ class PluginManagerTest {
                 directory,
                 registry,
                 noOpMigrations,
-                noOpDatabaseFactory
+                noOpDatabaseFactory,
+                null
         );
         setField(manager, "pluginDirectory", pluginDirectory.toString());
         setField(manager, "eventQueueCapacity", 4);
