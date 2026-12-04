@@ -22,6 +22,7 @@ import com.m000gg.plugin.api.spi.webhook.PluginWebhookResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.*;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
@@ -71,11 +72,19 @@ public class PluginWebhookController {
                 .body(response.body());
     }
 
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<Void> handleResponseStatus(ResponseStatusException ex) {
+        return ResponseEntity.status(ex.getStatusCode()).build();
+    }
+
 
     private static String extractRelativePath(String pluginId, HttpServletRequest request) {
         String baseUri = "/webhooks/plugins/" + pluginId;
         String requestPath =
                 request.getRequestURI().substring(request.getContextPath().length());
+        if (!requestPath.startsWith(baseUri)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid webhook path");
+        }
         String path = requestPath.substring(baseUri.length());
         return path.isEmpty() ? "/" : path;
     }
@@ -109,16 +118,20 @@ public class PluginWebhookController {
                                                                byte[] body) {
         Map<String, List<String>> params = new LinkedHashMap<>();
 
-        request.getParameterMap().forEach((key, values) ->
-                params.put(key, Arrays.asList(values)));
-
-
         String contentType = request.getContentType();
-        if (body.length > 0
-                && contentType != null
-                && contentType.toLowerCase(Locale.ROOT).startsWith(MediaType.APPLICATION_FORM_URLENCODED_VALUE)) {
+        boolean isFormUrlEncoded = contentType != null
+                && contentType.toLowerCase(Locale.ROOT).startsWith(MediaType.APPLICATION_FORM_URLENCODED_VALUE);
+
+        if (isFormUrlEncoded && body.length > 0) {
+            if (request.getQueryString() != null) {
+                parseUrlEncoded(request.getQueryString(), params);
+            }
             parseUrlEncoded(new String(body, StandardCharsets.UTF_8), params);
+            return params;
         }
+
+        request.getParameterMap().forEach((key, values) ->
+                params.put(key, new ArrayList<>(Arrays.asList(values))));
         return params;
     }
 
