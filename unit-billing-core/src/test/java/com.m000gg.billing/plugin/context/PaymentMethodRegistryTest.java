@@ -147,7 +147,8 @@ class PaymentMethodRegistryTest {
                 null,
                 null,
                 null,
-                registry
+                registry,
+                null
         );
         PaymentMethod method = new PaymentMethod("liqpay", "payment.method.liqpay", "/topup");
 
@@ -164,6 +165,7 @@ class PaymentMethodRegistryTest {
 
         DefaultPluginContext withoutRegistry = new DefaultPluginContext(
                 "no-registry",
+                null,
                 null,
                 null,
                 null,

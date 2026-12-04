@@ -43,10 +43,12 @@ public class SecurityConfig {
         http
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/login", "/css/**", "/swagger-ui/**", "/v3/api-docs/**", "/forgot-password", "/privacy", "/impressum").permitAll()
+                        .requestMatchers("/webhooks/plugins/**").permitAll()
                         .requestMatchers("/admin/**").hasRole("ADMIN")
                         .requestMatchers("/client/**").hasRole("USER")
                         .anyRequest().authenticated()
                 )
+                .csrf(csrf -> csrf.ignoringRequestMatchers("/webhooks/plugins/**"))
 
                 .exceptionHandling(ex -> ex
                         .accessDeniedHandler((request, response, accessDeniedException) -> response.sendRedirect("/login"))
