@@ -28,6 +28,9 @@ import com.m000gg.plugin.api.query.fx.ExchangeRateDirectory;
 import com.m000gg.plugin.api.query.settings.PluginSettings;
 import com.m000gg.plugin.api.query.user.UserDirectory;
 import com.m000gg.plugin.api.spi.payment.PaymentMethod;
+import com.m000gg.plugin.api.spi.webhook.PluginWebhookHandler;
+import com.m000gg.plugin.api.spi.webhook.PluginWebhookRequest;
+import com.m000gg.plugin.api.spi.webhook.PluginWebhookResponse;
 import com.m000gg.plugin.api.ui.PluginPageHandler;
 import com.m000gg.plugin.api.ui.PluginPageRequest;
 import com.m000gg.plugin.api.ui.PluginPageResponse;
@@ -42,6 +45,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
 import com.m000gg.plugin.api.ui.ClientDashboardSection;
 
+import javax.swing.text.html.Option;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -78,6 +82,7 @@ public class PluginManager {
     private final PluginMigrationRunner pluginMigrationRunner;
     private final PluginDatabaseFactory pluginDatabaseFactory;
     private final PluginPaymentMethodRegistry paymentMethodRegistry;
+    private final PluginWebhookRegistry webhookRegistry;
 
     private final ConcurrentMap<String, RunningPlugin> runningPlugins = new ConcurrentHashMap<>();
     private static final Pattern PLUGIN_ID_PATTERN = Pattern.compile("[a-z0-9-]+");
@@ -192,7 +197,8 @@ public class PluginManager {
                     database,
                     exchangeRateDirectory,
                     exchangeRateRegistry,
-                    paymentMethodRegistry
+                    paymentMethodRegistry,
+                    webhookRegistry
             );
 
             enableAttempted = true;
@@ -220,9 +226,11 @@ public class PluginManager {
             if (enableAttempted) {
                 unregisterFxProvider(pluginId);
                 unregisterPaymentMethod(pluginId);
+                unregisterWebhookHandler(pluginId);
                 disableAfterFailedStart(loaded.plugin(), jarPath);
                 unregisterFxProvider(pluginId);
                 unregisterPaymentMethod(pluginId);
+                unregisterWebhookHandler(pluginId);
             }
 
             closeQuietly(loaded);
@@ -445,6 +453,7 @@ public class PluginManager {
             runningPlugin.defaultPluginContext().deactivate();
             unregisterFxProvider(runningPlugin.id());
             unregisterPaymentMethod(runningPlugin.id());
+            unregisterWebhookHandler(runningPlugin.id());
         }
 
         if (!shutdownWorker(runningPlugin.id(), runningPlugin.balanceEventWorker())) {
@@ -465,6 +474,7 @@ public class PluginManager {
             if (removedActive) {
                 unregisterFxProvider(runningPlugin.id());
                 unregisterPaymentMethod(runningPlugin.id());
+                unregisterWebhookHandler(runningPlugin.id());
             }
             closeQuietly(runningPlugin.loadedPlugin());
         }
@@ -624,6 +634,42 @@ public class PluginManager {
                 .toList();
     }
 
+
+    public PluginWebhookResponse handleWebhook(String pluginId, PluginWebhookRequest request){
+        Objects.requireNonNull(request, "request must not be null");
+        if (pluginId == null || pluginId.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        }
+        if (stuckPlugins.containsKey(pluginId)) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+        }
+        RunningPlugin runningPlugin = runningPlugins.get(pluginId);
+        if (runningPlugin == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        }
+
+        if (webhookRegistry == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        }
+        PluginWebhookHandler handler = webhookRegistry.find(pluginId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+        Thread thread = Thread.currentThread();
+        ClassLoader previous = thread.getContextClassLoader();
+        thread.setContextClassLoader(runningPlugin.loadedPlugin().classLoader());
+        try {
+            PluginWebhookResponse response = handler.handle(request);
+            if (response == null) {
+                throw new IllegalStateException("Webhook handler returned null");
+            }
+            return response;
+        } catch (Exception | LinkageError e) {
+            log.error("Plugin '{}' failed to handle webhook '{}'", pluginId, request.path(), e);
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR);
+        } finally {
+            thread.setContextClassLoader(previous);
+        }
+    }
+
     private void disableAfterFailedStart(
             Plugin plugin,
             Path jarPath
@@ -656,6 +702,12 @@ public class PluginManager {
     private void unregisterPaymentMethod(String pluginId) {
         if (paymentMethodRegistry != null && pluginId != null && !pluginId.isBlank()) {
             paymentMethodRegistry.unregister(pluginId);
+        }
+    }
+
+    private void unregisterWebhookHandler(String pluginId) {
+        if (webhookRegistry != null && pluginId != null && !pluginId.isBlank()) {
+            webhookRegistry.unregister(pluginId);
         }
     }
 

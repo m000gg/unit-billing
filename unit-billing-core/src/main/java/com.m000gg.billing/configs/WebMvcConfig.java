@@ -37,7 +37,8 @@ public class WebMvcConfig implements WebMvcConfigurer {
                         "/images/**",
                         "/error",
                         "/privacy",
-                        "/impressum"
+                        "/impressum",
+                        "/webhooks/plugins/**"
                 );
     }
 }
