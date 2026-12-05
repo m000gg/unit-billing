@@ -301,7 +301,7 @@
                     th:text="${((entry.type.name() == 'CHARGE' or entry.type.name() == 'CORRECTION_DECREASE') ? '-' : '+') + entry.userCurrency + ' ' + #numbers.formatDecimal(entry.amount.abs(), 1, 2)}">
                     - USD 9.99
                 </td>
-                <td th:text="${entry.source.name() == 'ADMIN'} ? #{client.profile.ledger.performedByAdmin} : ${#strings.replace(entry.source.name(), '_', ' ')}">
+                <td th:text="${entry.source.name() == 'ADMIN'} ? #{client.profile.ledger.performedByAdmin} : (${entry.source.name() == 'PLUGIN'} ? #{client.profile.ledger.source.PLUGIN} : ${#strings.replace(entry.source.name(), '_', ' ')})">System</td>
             </tr>
             <tr th:if="${ledgerEntriesPage.empty}">
                 <td colspan="5" style="text-align:center; color: var(--ink-faint);" th:text="#{client.profile.table.empty}">No transactions found.</td>
