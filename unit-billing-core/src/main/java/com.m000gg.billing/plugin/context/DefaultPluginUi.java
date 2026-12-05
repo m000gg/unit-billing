@@ -30,6 +30,7 @@ public class DefaultPluginUi implements PluginUi {
     private volatile PluginPageHandler adminPageHandler;
     private volatile PluginPageHandler clientPageHandler;
     private volatile AdminNavigation adminNavigation;
+    private volatile ClientNavigation clientNavigation;
 
     private final List<ClientDashboardSection> clientDashboardSections =
             new CopyOnWriteArrayList<>();
@@ -65,6 +66,17 @@ public class DefaultPluginUi implements PluginUi {
         }
 
         this.adminNavigation = new AdminNavigation(title, icon);
+    }
+
+    @Override
+    public void registerClientNavigation(String title) {
+        if (title == null || title.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Navigation title must not be null or blank"
+            );
+        }
+
+        this.clientNavigation = new ClientNavigation(title);
     }
 
     @Override
@@ -123,6 +135,13 @@ public class DefaultPluginUi implements PluginUi {
         return Optional.ofNullable(adminNavigation);
     }
 
+    public Optional<ClientNavigation> getClientNavigation() {
+        return Optional.ofNullable(clientNavigation);
+    }
+
     public record AdminNavigation(String title, String icon) {
+    }
+
+    public record ClientNavigation(String title) {
     }
 }

@@ -21,6 +21,7 @@ import com.m000gg.billing.subscribers.AccountOverviewViewModel;
 import com.m000gg.billing.subscribers.ApplicationUserManagementService;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ModelAttribute;
@@ -34,8 +35,10 @@ public class ClientModelAdvice {
 
     @ModelAttribute
     public void addClientNavigation(Model model, HttpServletRequest request) {
-        model.addAttribute("activePlugins", pluginManager.getClientPluginIds());
-        model.addAttribute("pluginBaseUrl", "/client/plugins/");
+        model.addAttribute(
+                "clientPluginNavigation",
+                pluginManager.getClientNavigationItems(LocaleContextHolder.getLocale())
+        );
         model.addAttribute("currentUri", request.getRequestURI());
 
         applicationUserManagementService.getCurrentUser().ifPresent(user -> {

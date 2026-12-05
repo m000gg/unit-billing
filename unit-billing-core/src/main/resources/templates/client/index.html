@@ -46,12 +46,12 @@
 
             <a class="topnav__link" th:classappend="${currentUri == '/client/'} ? 'topnav__link--active' : ''" href="/client/" th:text="#{client.index.nav.home}">Home</a>
 
-            <th:block th:if="${not #lists.isEmpty(activePlugins)}">
-                <a th:each="pluginId : ${activePlugins}"
+            <th:block th:if="${clientPluginNavigation != null and not #lists.isEmpty(clientPluginNavigation)}">
+                <a th:each="plugin : ${clientPluginNavigation}"
                    class="topnav__link"
-                   th:classappend="${currentUri != null and currentUri.startsWith('/client/plugins/' + pluginId)} ? 'topnav__link--active' : ''"
-                   th:href="@{${pluginBaseUrl} + ${pluginId}}"
-                   th:text="${#strings.capitalizeWords(#strings.replace(pluginId, '-', ' '))}">
+                   th:classappend="${currentUri != null and currentUri.startsWith('/client/plugins/' + plugin.pluginId)} ? 'topnav__link--active' : ''"
+                   th:href="@{${plugin.href}}"
+                   th:text="${plugin.title}">
                     Plugin Name
                 </a>
             </th:block>

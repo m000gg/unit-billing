@@ -48,6 +48,17 @@ public interface PluginUi {
      */
     void registerAdminNavigation(String title, String icon);
 
+    /**
+     * Registers a client navigation entry for this plugin in the client top navigation bar.
+     *
+     * <p>The navigation entry is displayed only if the plugin has also
+     * registered a client page handler. Supports {@code {{i18n:key}}} placeholders.
+     *
+     * @param title the display name of the navigation entry;
+     *              must not be {@code null} or blank
+     */
+    void registerClientNavigation(String title);
+
 
     /**
      * Registers a section on the client's main dashboard.

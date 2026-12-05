@@ -59,13 +59,13 @@
                 Home
             </a>
 
-            <th:block th:if="${activePlugins != null and not #lists.isEmpty(activePlugins)}">
+            <th:block th:if="${clientPluginNavigation != null and not #lists.isEmpty(clientPluginNavigation)}">
 
-                <a th:each="pluginId : ${activePlugins}"
+                <a th:each="plugin : ${clientPluginNavigation}"
                    class="topnav__link"
-                   th:href="@{${pluginBaseUrl} + ${pluginId}}"
-                   th:classappend="${currentUri != null and #strings.startsWith(currentUri, '/client/plugins/' + pluginId)} ? 'topnav__link--active' : ''"
-                   th:text="${#strings.capitalizeWords(#strings.replace(pluginId, '-', ' '))}">
+                   th:href="@{${plugin.href}}"
+                   th:classappend="${currentUri != null and #strings.startsWith(currentUri, '/client/plugins/' + plugin.pluginId)} ? 'topnav__link--active' : ''"
+                   th:text="${plugin.title}">
                     Plugin Name
                 </a>
 

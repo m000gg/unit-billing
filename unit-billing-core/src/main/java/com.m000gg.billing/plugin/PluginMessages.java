@@ -78,13 +78,15 @@ final class PluginMessages {
 
     private List<Properties> chainFor(Locale locale) {
         Set<String> tags = new LinkedHashSet<>();
-        if (!locale.getLanguage().isEmpty()) {
+        if (locale != null && !locale.getLanguage().isEmpty()) {
             if (!locale.getCountry().isEmpty()) {
                 tags.add(locale.getLanguage() + "_" + locale.getCountry());
             }
             tags.add(locale.getLanguage());
         }
-        tags.add(defaultLang);
+        if (defaultLang != null && !defaultLang.isBlank()) {
+            tags.add(defaultLang);
+        }
         tags.add("");
         return tags.stream()
                 .map(tag -> bundles.computeIfAbsent(tag, this::loadBundle))

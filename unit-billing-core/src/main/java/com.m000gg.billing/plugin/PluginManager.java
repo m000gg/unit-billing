@@ -537,6 +537,35 @@ public class PluginManager {
                 .toList();
     }
 
+    public List<ClientNavigationItem> getClientNavigationItems(Locale locale) {
+        return runningPlugins.values()
+                .stream()
+                .filter(runningPlugin -> runningPlugin.defaultPluginContext()
+                        .getPluginUi()
+                        .getClientPageHandler()
+                        .isPresent())
+                .map(runningPlugin -> {
+                    DefaultPluginUi ui = runningPlugin
+                            .defaultPluginContext()
+                            .getPluginUi();
+
+                    String title = ui.getClientNavigation()
+                            .map(navigation -> runningPlugin.messages().apply(navigation.title(), locale, false))
+                            .orElseGet(() -> formatPluginIdTitle(runningPlugin.id()));
+
+                    return new ClientNavigationItem(
+                            runningPlugin.id(),
+                            title,
+                            "/client/plugins/" + runningPlugin.id()
+                    );
+                })
+                .sorted(Comparator.comparing(
+                        ClientNavigationItem::title,
+                        String.CASE_INSENSITIVE_ORDER
+                ))
+                .toList();
+    }
+
     public List<String> getClientPluginIds() {
         return runningPlugins.values()
                 .stream()
@@ -649,6 +678,24 @@ public class PluginManager {
         return response;
     }
 
+    private static String formatPluginIdTitle(String pluginId) {
+        String[] parts = pluginId.split("-");
+        StringBuilder sb = new StringBuilder();
+        for (String part : parts) {
+            if (part.isEmpty()) {
+                continue;
+            }
+            if (!sb.isEmpty()) {
+                sb.append(' ');
+            }
+            sb.append(Character.toUpperCase(part.charAt(0)));
+            if (part.length() > 1) {
+                sb.append(part.substring(1));
+            }
+        }
+        return sb.toString();
+    }
+
     static void validatePluginId(String pluginId) {
         if (pluginId == null || !PLUGIN_ID_PATTERN.matcher(pluginId).matches()) {
             throw new IllegalArgumentException("Plugin id must match [a-z0-9-]+: " + pluginId);
@@ -659,6 +706,13 @@ public class PluginManager {
             String pluginId,
             String title,
             String icon,
+            String href
+    ) {
+    }
+
+    public record ClientNavigationItem(
+            String pluginId,
+            String title,
             String href
     ) {
     }

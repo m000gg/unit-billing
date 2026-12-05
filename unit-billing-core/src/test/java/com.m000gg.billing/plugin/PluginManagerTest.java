@@ -40,6 +40,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
@@ -379,6 +380,15 @@ class PluginManagerTest {
     }
 
     private void buildPluginJar(Path targetJar, String className, String source) throws IOException {
+        buildPluginJar(targetJar, className, source, Map.of());
+    }
+
+    private void buildPluginJar(
+            Path targetJar,
+            String className,
+            String source,
+            Map<String, String> resources
+    ) throws IOException {
         Path workDir = Files.createTempDirectory(tempDir, "compile");
         Path srcFile = workDir.resolve(className.replace('.', '/') + ".java");
         Files.createDirectories(srcFile.getParent());
@@ -401,6 +411,12 @@ class PluginManagerTest {
             jarOut.putNextEntry(new JarEntry("META-INF/services/com.m000gg.plugin.api.Plugin"));
             jarOut.write((className + "\n").getBytes(StandardCharsets.UTF_8));
             jarOut.closeEntry();
+
+            for (Map.Entry<String, String> resource : resources.entrySet()) {
+                jarOut.putNextEntry(new JarEntry(resource.getKey()));
+                jarOut.write(resource.getValue().getBytes(StandardCharsets.UTF_8));
+                jarOut.closeEntry();
+            }
 
             try (var paths = Files.walk(workDir)) {
                 for (Path p : paths.filter(p -> p.toString().endsWith(".class")).toList()) {
@@ -442,6 +458,130 @@ class PluginManagerTest {
         PluginManager manager = newEmptyManager();
 
         assertTrue(manager.getAdminNavigationItems(Locale.ENGLISH).isEmpty());
+    }
+
+    @Test
+    void clientNavigationIsEmptyWhenNoPluginsAreRunning() {
+        PluginManager manager = newEmptyManager();
+
+        assertTrue(manager.getClientNavigationItems(Locale.ENGLISH).isEmpty());
+    }
+
+    @Test
+    void clientNavigationResolvesI18nTitleFallsBackToFormattedPluginIdAndRequiresClientPages() throws Exception {
+        Path pluginDirectory = Files.createDirectories(tempDir.resolve("plugins"));
+        buildPluginJar(
+                pluginDirectory.resolve("a-sub.jar"),
+                "com.example.nav.LocalizedClientNavPlugin",
+                """
+                package com.example.nav;
+
+                import com.m000gg.plugin.api.Plugin;
+                import com.m000gg.plugin.api.PluginContext;
+                import com.m000gg.plugin.api.ui.PluginPageResponse;
+
+                public class LocalizedClientNavPlugin implements Plugin {
+                    @Override
+                    public String getId() {
+                        return "service-subscription";
+                    }
+
+                    @Override
+                    public void onEnable(PluginContext context) {
+                        context.ui().registerClientPages(req -> PluginPageResponse.html("Title", "ok"));
+                        context.ui().registerClientNavigation("{{i18n:client.nav}}");
+                    }
+
+                    @Override
+                    public void onDisable() {
+                    }
+                }
+                """,
+                Map.of(
+                        "i18n/messages_en.properties", "client.nav=Subscriptions\n",
+                        "i18n/messages_uk.properties", "client.nav=Підписки\n"
+                )
+        );
+        buildPluginJar(
+                pluginDirectory.resolve("b-legacy.jar"),
+                "com.example.nav.LegacyClientNavPlugin",
+                """
+                package com.example.nav;
+
+                import com.m000gg.plugin.api.Plugin;
+                import com.m000gg.plugin.api.PluginContext;
+                import com.m000gg.plugin.api.ui.PluginPageResponse;
+
+                public class LegacyClientNavPlugin implements Plugin {
+                    @Override
+                    public String getId() {
+                        return "legacy-tools";
+                    }
+
+                    @Override
+                    public void onEnable(PluginContext context) {
+                        context.ui().registerClientPages(req -> PluginPageResponse.html("Title", "ok"));
+                    }
+
+                    @Override
+                    public void onDisable() {
+                    }
+                }
+                """
+        );
+        buildPluginJar(
+                pluginDirectory.resolve("c-no-pages.jar"),
+                "com.example.nav.NavWithoutPagesPlugin",
+                """
+                package com.example.nav;
+
+                import com.m000gg.plugin.api.Plugin;
+                import com.m000gg.plugin.api.PluginContext;
+
+                public class NavWithoutPagesPlugin implements Plugin {
+                    @Override
+                    public String getId() {
+                        return "hidden-nav";
+                    }
+
+                    @Override
+                    public void onEnable(PluginContext context) {
+                        context.ui().registerClientNavigation("Should Not Show");
+                    }
+
+                    @Override
+                    public void onDisable() {
+                    }
+                }
+                """
+        );
+
+        PluginExchangeRateRegistry registry = new PluginExchangeRateRegistry();
+        ExchangeRateDirectory directory = new DefaultExchangeRateDirectory(null, registry);
+        PluginManager manager = newManagerWithDir(pluginDirectory, directory, registry);
+
+        manager.startPlugins();
+        try {
+            List<PluginManager.ClientNavigationItem> enItems = manager.getClientNavigationItems(Locale.ENGLISH);
+            assertEquals(
+                    List.of(
+                            new PluginManager.ClientNavigationItem("legacy-tools", "Legacy Tools", "/client/plugins/legacy-tools"),
+                            new PluginManager.ClientNavigationItem("service-subscription", "Subscriptions", "/client/plugins/service-subscription")
+                    ),
+                    enItems
+            );
+
+            List<PluginManager.ClientNavigationItem> ukItems = manager.getClientNavigationItems(Locale.forLanguageTag("uk"));
+            assertEquals(
+                    List.of(
+                            new PluginManager.ClientNavigationItem("legacy-tools", "Legacy Tools", "/client/plugins/legacy-tools"),
+                            new PluginManager.ClientNavigationItem("service-subscription", "Підписки", "/client/plugins/service-subscription")
+                    ),
+                    ukItems
+            );
+        } finally {
+            manager.stopPlugins();
+        }
     }
 
     @Test
