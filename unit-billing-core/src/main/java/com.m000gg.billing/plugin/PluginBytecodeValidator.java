@@ -23,11 +23,13 @@ import java.lang.classfile.ClassModel;
 import java.lang.classfile.CodeElement;
 import java.lang.classfile.MethodModel;
 import java.lang.classfile.constantpool.ClassEntry;
+import java.lang.classfile.constantpool.MethodHandleEntry;
 import java.lang.classfile.constantpool.PoolEntry;
 import java.lang.classfile.instruction.InvokeInstruction;
 import java.nio.file.Path;
 import java.util.Enumeration;
 import java.util.List;
+import java.util.Set;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 
@@ -59,6 +61,28 @@ public class PluginBytecodeValidator {
     private static final List<String> RESERVED_PLUGIN_PACKAGE_PREFIXES = List.of(
             "com/m000gg/billing/",
             "com/m000gg/plugin/api/"
+    );
+
+    private static final Set<String> CLASSLOADER_OWNERS = Set.of(
+            "java/lang/ClassLoader",
+            "java/security/SecureClassLoader",
+            "java/net/URLClassLoader"
+    );
+
+    private static final Set<String> FORBIDDEN_CLASSLOADER_METHODS = Set.of(
+            "loadClass",
+            "findClass",
+            "findLoadedClass",
+            "findSystemClass",
+            "defineClass",
+            "resolveClass",
+            "getParent",
+            "getSystemClassLoader",
+            "getPlatformClassLoader",
+            "getSystemResource",
+            "getSystemResources",
+            "getSystemResourceAsStream",
+            "getUnnamedModule"
     );
 
     public void validateJar(Path jarPath) throws IOException {
@@ -102,31 +126,67 @@ public class PluginBytecodeValidator {
                             "Plugin class '" + entryName + "' references forbidden API '"
                                     + internalName.replace('/', '.') + "'");
                 }
+            } else if (poolEntry instanceof MethodHandleEntry handle) {
+                var reference = handle.reference();
+                validateInvocationTarget(
+                        entryName,
+                        thisClass,
+                        reference.owner().asInternalName(),
+                        reference.nameAndType().name().stringValue()
+                );
             }
         }
 
-        // Check actual bytecode invocations for MethodHandles/reflection bypasses so
-        // javac's InnerClasses metadata from lambdas and string '+' concat is allowed.
+        // Check actual bytecode invocations and method handles for MethodHandles/reflection
+        // bypasses so javac's InnerClasses metadata from lambdas and string '+' concat is allowed.
         for (MethodModel method : model.methods()) {
             method.code().ifPresent(code -> {
                 for (CodeElement element : code) {
                     if (element instanceof InvokeInstruction invoke) {
-                        String owner = invoke.owner().asInternalName();
-                        String name = invoke.name().stringValue();
-                        if ("java/lang/invoke/MethodHandles".equals(owner)
-                                && ("privateLookupIn".equals(name) || "lookup".equals(name))) {
-                            throw new SecurityException(
-                                    "Plugin class '" + entryName + "' calls forbidden API 'java.lang.invoke.MethodHandles."
-                                            + name + "'");
-                        }
-                        if (isPluginOwnClass(thisClass) && owner.startsWith("java/lang/reflect/")) {
-                            throw new SecurityException(
-                                    "Plugin class '" + entryName + "' references forbidden API '"
-                                            + owner.replace('/', '.') + "'");
-                        }
+                        validateInvocationTarget(
+                                entryName,
+                                thisClass,
+                                invoke.owner().asInternalName(),
+                                invoke.name().stringValue()
+                        );
                     }
                 }
             });
+        }
+    }
+
+    private static void validateInvocationTarget(
+            String entryName,
+            String thisClass,
+            String owner,
+            String name
+    ) {
+        if ("java/lang/invoke/MethodHandles".equals(owner)
+                && ("privateLookupIn".equals(name) || "lookup".equals(name))) {
+            throw new SecurityException(
+                    "Plugin class '" + entryName + "' references forbidden API 'java.lang.invoke.MethodHandles."
+                            + name + "'");
+        }
+        if (!isPluginOwnClass(thisClass)) {
+            return;
+        }
+        if (owner.startsWith("java/lang/reflect/")) {
+            throw new SecurityException(
+                    "Plugin class '" + entryName + "' references forbidden API '"
+                            + owner.replace('/', '.') + "'");
+        }
+        if ("java/lang/Class".equals(owner) && "forName".equals(name)) {
+            throw new SecurityException(
+                    "Plugin class '" + entryName + "' references forbidden API 'java.lang.Class.forName'");
+        }
+        if (CLASSLOADER_OWNERS.contains(owner) && FORBIDDEN_CLASSLOADER_METHODS.contains(name)) {
+            throw new SecurityException(
+                    "Plugin class '" + entryName + "' references forbidden API '"
+                            + owner.replace('/', '.') + "." + name + "'");
+        }
+        if ("java/lang/Module".equals(owner) && "getClassLoader".equals(name)) {
+            throw new SecurityException(
+                    "Plugin class '" + entryName + "' references forbidden API 'java.lang.Module.getClassLoader'");
         }
     }
 

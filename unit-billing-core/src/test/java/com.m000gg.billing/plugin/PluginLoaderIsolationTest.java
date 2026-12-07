@@ -43,6 +43,7 @@ import static java.lang.constant.ConstantDescs.CD_boolean;
 import static java.lang.constant.ConstantDescs.CD_void;
 import static java.lang.constant.ConstantDescs.INIT_NAME;
 import static java.lang.constant.ConstantDescs.MTD_void;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -150,6 +151,148 @@ class PluginLoaderIsolationTest {
         );
         assertThrows(SecurityException.class, () ->
                 bytecodeValidator.validateClassBytes("com/m000gg/plugins/evil/ReflectPlugin.class", reflectUser));
+    }
+
+    @Test
+    void rejectsMethodHandlesLookupAndReflectionViaMethodHandleEntry() {
+        DirectMethodHandleDesc metafactory = MethodHandleDesc.ofMethod(
+                DirectMethodHandleDesc.Kind.STATIC,
+                ClassDesc.of("java.lang.invoke.LambdaMetafactory"),
+                "metafactory",
+                MethodTypeDesc.ofDescriptor(
+                        "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/CallSite;"
+                )
+        );
+        DirectMethodHandleDesc lookupMethodRef = MethodHandleDesc.ofMethod(
+                DirectMethodHandleDesc.Kind.STATIC,
+                ClassDesc.of("java.lang.invoke.MethodHandles"),
+                "lookup",
+                MethodTypeDesc.of(ClassDesc.of("java.lang.invoke.MethodHandles$Lookup"))
+        );
+        byte[] indyLookupClass = ClassFile.of().build(
+                ClassDesc.of("com.m000gg.plugins.evil.MethodRefLookupPlugin"),
+                cb -> cb.withMethodBody("supplier", MethodTypeDesc.of(ClassDesc.of("java.util.function.Supplier")), ClassFile.ACC_PUBLIC, code -> {
+                    code.invokedynamic(DynamicCallSiteDesc.of(
+                            metafactory,
+                            "get",
+                            MethodTypeDesc.of(ClassDesc.of("java.util.function.Supplier")),
+                            MethodTypeDesc.of(CD_Object),
+                            lookupMethodRef,
+                            MethodTypeDesc.of(ClassDesc.of("java.lang.invoke.MethodHandles$Lookup"))
+                    ));
+                    code.areturn();
+                })
+        );
+        assertThrows(SecurityException.class, () ->
+                bytecodeValidator.validateClassBytes("com/m000gg/plugins/evil/MethodRefLookupPlugin.class", indyLookupClass));
+
+        DirectMethodHandleDesc fieldSetAccessibleRef = MethodHandleDesc.ofMethod(
+                DirectMethodHandleDesc.Kind.VIRTUAL,
+                ClassDesc.of("java.lang.reflect.Field"),
+                "setAccessible",
+                MethodTypeDesc.of(CD_void, CD_boolean)
+        );
+        byte[] indyReflectClass = ClassFile.of().build(
+                ClassDesc.of("com.m000gg.plugins.evil.MethodRefReflectPlugin"),
+                cb -> cb.withMethodBody("unlocker", MethodTypeDesc.of(ClassDesc.of("java.util.function.BiConsumer")), ClassFile.ACC_PUBLIC, code -> {
+                    code.invokedynamic(DynamicCallSiteDesc.of(
+                            metafactory,
+                            "accept",
+                            MethodTypeDesc.of(ClassDesc.of("java.util.function.BiConsumer")),
+                            MethodTypeDesc.of(CD_void, CD_Object, CD_Object),
+                            fieldSetAccessibleRef,
+                            MethodTypeDesc.of(CD_void, ClassDesc.of("java.lang.reflect.Field"), CD_boolean)
+                    ));
+                    code.return_();
+                })
+        );
+        assertThrows(SecurityException.class, () ->
+                bytecodeValidator.validateClassBytes("com/m000gg/plugins/evil/MethodRefReflectPlugin.class", indyReflectClass));
+    }
+
+    @Test
+    void rejectsClassLoaderResolutionAndForNameWhileAllowingPluginResourceLoading() {
+        ClassDesc classLoader = ClassDesc.of("java.lang.ClassLoader");
+        byte[] loadClassUser = ClassFile.of().build(
+                ClassDesc.of("com.m000gg.plugins.evil.HostLoaderBypassPlugin"),
+                cb -> cb.withMethodBody("hack", MTD_void, ClassFile.ACC_PUBLIC, code -> {
+                    code.ldc(ClassDesc.of("com.m000gg.plugin.api.PluginContext"));
+                    code.invokevirtual(CD_Class, "getClassLoader", MethodTypeDesc.of(classLoader));
+                    code.ldc("com.m000gg.billing.ledger.LedgerService");
+                    code.invokevirtual(classLoader, "loadClass", MethodTypeDesc.of(CD_Class, CD_String));
+                    code.pop();
+                    code.return_();
+                })
+        );
+        assertThrows(SecurityException.class, () ->
+                bytecodeValidator.validateClassBytes("com/m000gg/plugins/evil/HostLoaderBypassPlugin.class", loadClassUser));
+
+        byte[] systemLoaderUser = ClassFile.of().build(
+                ClassDesc.of("com.m000gg.plugins.evil.SystemLoaderPlugin"),
+                cb -> cb.withMethodBody("hack", MTD_void, ClassFile.ACC_PUBLIC, code -> {
+                    code.invokestatic(classLoader, "getSystemClassLoader", MethodTypeDesc.of(classLoader));
+                    code.pop();
+                    code.return_();
+                })
+        );
+        assertThrows(SecurityException.class, () ->
+                bytecodeValidator.validateClassBytes("com/m000gg/plugins/evil/SystemLoaderPlugin.class", systemLoaderUser));
+
+        byte[] forNameUser = ClassFile.of().build(
+                ClassDesc.of("com.m000gg.plugins.evil.ForNamePlugin"),
+                cb -> cb.withMethodBody("hack", MTD_void, ClassFile.ACC_PUBLIC, code -> {
+                    code.ldc("com.m000gg.billing.ledger.LedgerService");
+                    code.invokestatic(CD_Class, "forName", MethodTypeDesc.of(CD_Class, CD_String));
+                    code.pop();
+                    code.return_();
+                })
+        );
+        assertThrows(SecurityException.class, () ->
+                bytecodeValidator.validateClassBytes("com/m000gg/plugins/evil/ForNamePlugin.class", forNameUser));
+
+        DirectMethodHandleDesc metafactory = MethodHandleDesc.ofMethod(
+                DirectMethodHandleDesc.Kind.STATIC,
+                ClassDesc.of("java.lang.invoke.LambdaMetafactory"),
+                "metafactory",
+                MethodTypeDesc.ofDescriptor(
+                        "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/CallSite;"
+                )
+        );
+        DirectMethodHandleDesc loadClassRef = MethodHandleDesc.ofMethod(
+                DirectMethodHandleDesc.Kind.VIRTUAL,
+                classLoader,
+                "loadClass",
+                MethodTypeDesc.of(CD_Class, CD_String)
+        );
+        byte[] indyLoadClass = ClassFile.of().build(
+                ClassDesc.of("com.m000gg.plugins.evil.MethodRefLoadClassPlugin"),
+                cb -> cb.withMethodBody("loader", MethodTypeDesc.of(ClassDesc.of("java.util.function.BiFunction")), ClassFile.ACC_PUBLIC, code -> {
+                    code.invokedynamic(DynamicCallSiteDesc.of(
+                            metafactory,
+                            "apply",
+                            MethodTypeDesc.of(ClassDesc.of("java.util.function.BiFunction")),
+                            MethodTypeDesc.of(CD_Object, CD_Object, CD_Object),
+                            loadClassRef,
+                            MethodTypeDesc.of(CD_Class, classLoader, CD_String)
+                    ));
+                    code.areturn();
+                })
+        );
+        assertThrows(SecurityException.class, () ->
+                bytecodeValidator.validateClassBytes("com/m000gg/plugins/evil/MethodRefLoadClassPlugin.class", indyLoadClass));
+
+        byte[] resourceLoaderPlugin = ClassFile.of().build(
+                ClassDesc.of("com.m000gg.plugins.ok.ResourceReader"),
+                cb -> cb.withMethodBody("open", MethodTypeDesc.of(ClassDesc.of("java.io.InputStream"), CD_String), ClassFile.ACC_PUBLIC, code -> {
+                    code.ldc(ClassDesc.of("com.m000gg.plugins.ok.ResourceReader"));
+                    code.invokevirtual(CD_Class, "getClassLoader", MethodTypeDesc.of(classLoader));
+                    code.aload(1);
+                    code.invokevirtual(classLoader, "getResourceAsStream", MethodTypeDesc.of(ClassDesc.of("java.io.InputStream"), CD_String));
+                    code.areturn();
+                })
+        );
+        assertDoesNotThrow(() ->
+                bytecodeValidator.validateClassBytes("com/m000gg/plugins/ok/ResourceReader.class", resourceLoaderPlugin));
     }
 
     @Test

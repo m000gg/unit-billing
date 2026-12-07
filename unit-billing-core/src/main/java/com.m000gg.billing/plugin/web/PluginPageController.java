@@ -109,8 +109,12 @@ public class PluginPageController {
                         .orElse(null);
             } else {
                 userId = applicationUserRepository.findByEmail(email)
+                        .filter(user -> !Boolean.TRUE.equals(user.getDeleted()))
                         .map(ApplicationUser::getId)
-                        .orElse(null);
+                        .orElseThrow(() -> new ResponseStatusException(
+                                HttpStatus.FORBIDDEN,
+                                "Subscriber account is unavailable"
+                        ));
             }
         }
 
