@@ -26,6 +26,7 @@ import com.m000gg.plugin.api.query.settings.PluginSettings;
 import com.m000gg.plugin.api.query.user.UserDirectory;
 import com.m000gg.plugin.api.spi.fx.ExchangeRateProvider;
 import com.m000gg.plugin.api.spi.payment.PaymentMethod;
+import com.m000gg.plugin.api.spi.webhook.PluginWebhookHandler;
 import com.m000gg.plugin.api.ui.PluginUi;
 
 import java.util.List;
@@ -48,6 +49,7 @@ public class DefaultPluginContext implements PluginContext {
     private final AtomicBoolean active = new AtomicBoolean(true);
     private final DefaultPluginUi pluginUi = new DefaultPluginUi();
     private final PluginPaymentMethodRegistry pluginPaymentMethodRegistry;
+    private final PluginWebhookRegistry pluginWebhookRegistry;
 
     public DefaultPluginContext(
             String pluginId,
@@ -58,7 +60,8 @@ public class DefaultPluginContext implements PluginContext {
             PluginDatabase pluginDatabase,
             ExchangeRateDirectory exchangeRateDirectory,
             PluginExchangeRateRegistry exchangeRateRegistry,
-            PluginPaymentMethodRegistry pluginPaymentMethodRegistry
+            PluginPaymentMethodRegistry pluginPaymentMethodRegistry,
+            PluginWebhookRegistry pluginWebhookRegistry
     ) {
         this.pluginId = Objects.requireNonNull(pluginId, "pluginId must not be null");
         this.userDirectory = userDirectory;
@@ -69,6 +72,7 @@ public class DefaultPluginContext implements PluginContext {
         this.exchangeRateDirectory = exchangeRateDirectory;
         this.exchangeRateRegistry = exchangeRateRegistry;
         this.pluginPaymentMethodRegistry = pluginPaymentMethodRegistry;
+        this.pluginWebhookRegistry = pluginWebhookRegistry;
     }
 
     @Override
@@ -148,5 +152,17 @@ public class DefaultPluginContext implements PluginContext {
             throw new IllegalStateException("Payment method registry is not available");
         }
         pluginPaymentMethodRegistry.register(pluginId, method);
+    }
+
+    @Override
+    public void registerWebhookHandler(PluginWebhookHandler handler) {
+        Objects.requireNonNull(handler, "handler must not be null");
+        if (!active.get()) {
+            throw new IllegalStateException("Plugin context is no longer active");
+        }
+        if (pluginWebhookRegistry == null) {
+            throw new IllegalStateException("Webhook registry is not available");
+        }
+        pluginWebhookRegistry.register(pluginId, handler);
     }
 }
