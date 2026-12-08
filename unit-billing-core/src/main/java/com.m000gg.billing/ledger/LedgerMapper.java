@@ -18,6 +18,7 @@ package com.m000gg.billing.ledger;
 
 import com.m000gg.billing.identity.Admin;
 import com.m000gg.plugin.api.command.balance.ChargeRequest;
+import com.m000gg.plugin.api.command.balance.topup.TopUpRequest;
 import com.m000gg.plugin.api.event.BalanceChangeType;
 import org.springframework.stereotype.Component;
 
@@ -188,6 +189,24 @@ public class LedgerMapper {
         ledgerEntry.setAmount(amountInUserCurrency);
         ledgerEntry.setAmountInBaseCurrency(chargeRequest.amount());
         ledgerEntry.setIdempotencyKey(chargeRequest.idempotencyKey());
+
+        return ledgerEntry;
+    }
+
+    public LedgerEntry createLedgerEntryFromTopUpRequest(TopUpRequest topUpRequest, String userCurrency, String baseCurrency, BigDecimal amountInUserCurrency, BigDecimal amountInBaseCurrency, BigDecimal exchangeRate, String exchangeRateSource) {
+        LedgerEntry ledgerEntry = new LedgerEntry();
+        ledgerEntry.setAmount(amountInUserCurrency);
+        ledgerEntry.setSource(EntrySource.PLUGIN);
+        ledgerEntry.setType(EntryType.PAYMENT);
+        ledgerEntry.setCreatedAt(Instant.now());
+        ledgerEntry.setDescription(topUpRequest.description());
+        ledgerEntry.setSubscriberId(topUpRequest.subscriberId());
+        ledgerEntry.setUserCurrency(userCurrency);
+        ledgerEntry.setBaseCurrency(baseCurrency);
+        ledgerEntry.setExchangeRate(exchangeRate);
+        ledgerEntry.setExchangeRateSource(exchangeRateSource);
+        ledgerEntry.setAmountInBaseCurrency(amountInBaseCurrency);
+        ledgerEntry.setIdempotencyKey(topUpRequest.idempotencyKey());
 
         return ledgerEntry;
     }
