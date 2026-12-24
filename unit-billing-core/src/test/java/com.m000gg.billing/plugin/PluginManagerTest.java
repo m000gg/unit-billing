@@ -19,11 +19,14 @@ package com.m000gg.billing.plugin;
 import com.m000gg.billing.plugin.context.DefaultExchangeRateDirectory;
 import com.m000gg.billing.plugin.context.PluginExchangeRateRegistry;
 import com.m000gg.billing.plugin.context.PluginPaymentMethodRegistry;
+import com.m000gg.billing.plugin.context.PluginWebhookRegistry;
 import com.m000gg.billing.plugin.db.PluginDatabaseFactory;
 import com.m000gg.billing.settings.SystemSettingService;
 import com.m000gg.plugin.api.db.PluginDatabase;
 import com.m000gg.plugin.api.query.fx.ExchangeRate;
 import com.m000gg.plugin.api.query.fx.ExchangeRateDirectory;
+import com.m000gg.plugin.api.spi.webhook.PluginWebhookRequest;
+import com.m000gg.plugin.api.spi.webhook.PluginWebhookResponse;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -93,7 +96,7 @@ class PluginManagerTest {
     }
 
     private static PluginManager newEmptyManager() {
-        return new PluginManager(null, null, null, null, null, null, null, null, null);
+        return new PluginManager(null, null, null, null, null, null, null, null, null, null);
     }
 
     @Test
@@ -364,6 +367,16 @@ class PluginManagerTest {
             PluginExchangeRateRegistry registry,
             PluginPaymentMethodRegistry paymentMethodRegistry
     ) throws ReflectiveOperationException {
+        return newManagerWithRegistries(pluginDirectory, directory, registry, paymentMethodRegistry, null);
+    }
+
+    private static PluginManager newManagerWithRegistries(
+            Path pluginDirectory,
+            ExchangeRateDirectory directory,
+            PluginExchangeRateRegistry registry,
+            PluginPaymentMethodRegistry paymentMethodRegistry,
+            PluginWebhookRegistry webhookRegistry
+    ) throws ReflectiveOperationException {
         PluginMigrationRunner noOpMigrations = new PluginMigrationRunner(null, null) {
             @Override
             public int migrate(String pluginId, ClassLoader pluginClassLoader) {
@@ -385,7 +398,8 @@ class PluginManagerTest {
                 registry,
                 noOpMigrations,
                 noOpDatabaseFactory,
-                paymentMethodRegistry
+                paymentMethodRegistry,
+                webhookRegistry
         );
         setField(manager, "pluginDirectory", pluginDirectory.toString());
         setField(manager, "eventQueueCapacity", 4);
@@ -768,6 +782,162 @@ class PluginManagerTest {
         try {
             assertTrue(paymentRegistry.getAll().isEmpty());
             assertTrue(manager.getPaymentMethods(UUID.randomUUID(), Locale.ENGLISH).isEmpty());
+        } finally {
+            manager.stopPlugins();
+        }
+    }
+
+    @Test
+    void handleWebhookThrowsNotFoundWhenPluginOrRegistryIsMissing() {
+        PluginManager manager = newEmptyManager();
+        PluginWebhookRequest request = new PluginWebhookRequest("POST", "/callback", Map.of(), Map.of(), new byte[0]);
+
+        ResponseStatusException unknown = assertThrows(ResponseStatusException.class,
+                () -> manager.handleWebhook("unknown", request));
+        ResponseStatusException blank = assertThrows(ResponseStatusException.class,
+                () -> manager.handleWebhook(" ", request));
+
+        assertEquals(404, unknown.getStatusCode().value());
+        assertEquals(404, blank.getStatusCode().value());
+    }
+
+    @Test
+    void handleWebhookDispatchesWithPluginClassLoaderAndUnregistersOnStop() throws Exception {
+        Path pluginDirectory = Files.createDirectories(tempDir.resolve("webhook-plugins"));
+        buildPluginJar(
+                pluginDirectory.resolve("hook-ok.jar"),
+                "com.example.hook.OkWebhookPlugin",
+                """
+                package com.example.hook;
+
+                import com.m000gg.plugin.api.Plugin;
+                import com.m000gg.plugin.api.PluginContext;
+                import com.m000gg.plugin.api.spi.webhook.PluginWebhookResponse;
+                import java.io.IOException;
+                import java.io.InputStream;
+                import java.nio.charset.StandardCharsets;
+
+                public class OkWebhookPlugin implements Plugin {
+                    @Override
+                    public String getId() {
+                        return "hook-ok";
+                    }
+
+                    @Override
+                    public void onEnable(PluginContext context) {
+                        context.registerWebhookHandler(req -> {
+                            ClassLoader tccl = Thread.currentThread().getContextClassLoader();
+                            if (tccl != getClass().getClassLoader()) {
+                                return PluginWebhookResponse.status(500, "wrong tccl");
+                            }
+                            if ("/boom".equals(req.path())) {
+                                throw new IllegalStateException("secret-internal-msg");
+                            }
+                            if ("/null".equals(req.path())) {
+                                return null;
+                            }
+                            try (InputStream in = tccl.getResourceAsStream("webhook/marker.txt")) {
+                                String marker = in == null ? "missing" : new String(in.readAllBytes(), StandardCharsets.UTF_8).trim();
+                                return PluginWebhookResponse.ok(marker + ":" + req.path());
+                            } catch (IOException e) {
+                                throw new RuntimeException(e);
+                            }
+                        });
+                    }
+
+                    @Override
+                    public void onDisable() {
+                    }
+                }
+                """,
+                Map.of("webhook/marker.txt", "plugin-tccl-ok\n")
+        );
+
+        PluginWebhookRegistry webhookRegistry = new PluginWebhookRegistry();
+        PluginManager manager = newManagerWithRegistries(pluginDirectory, null, null, null, webhookRegistry);
+
+        ClassLoader beforeTccl = Thread.currentThread().getContextClassLoader();
+        manager.startPlugins();
+        try {
+            assertTrue(webhookRegistry.find("hook-ok").isPresent());
+
+            PluginWebhookResponse ok = manager.handleWebhook(
+                    "hook-ok",
+                    new PluginWebhookRequest("POST", "/callback", Map.of(), Map.of(), new byte[0])
+            );
+            assertEquals(200, ok.statusCode());
+            assertEquals("plugin-tccl-ok:/callback", new String(ok.body(), StandardCharsets.UTF_8));
+            assertSame(beforeTccl, Thread.currentThread().getContextClassLoader());
+
+            ResponseStatusException boom = assertThrows(ResponseStatusException.class, () -> manager.handleWebhook(
+                    "hook-ok",
+                    new PluginWebhookRequest("POST", "/boom", Map.of(), Map.of(), new byte[0])
+            ));
+            assertEquals(500, boom.getStatusCode().value());
+            assertNull(boom.getReason());
+            assertSame(beforeTccl, Thread.currentThread().getContextClassLoader());
+
+            ResponseStatusException nullResp = assertThrows(ResponseStatusException.class, () -> manager.handleWebhook(
+                    "hook-ok",
+                    new PluginWebhookRequest("POST", "/null", Map.of(), Map.of(), new byte[0])
+            ));
+            assertEquals(500, nullResp.getStatusCode().value());
+            assertSame(beforeTccl, Thread.currentThread().getContextClassLoader());
+        } finally {
+            manager.stopPlugins();
+        }
+
+        assertTrue(webhookRegistry.find("hook-ok").isEmpty());
+        ResponseStatusException afterStop = assertThrows(ResponseStatusException.class, () -> manager.handleWebhook(
+                "hook-ok",
+                new PluginWebhookRequest("POST", "/callback", Map.of(), Map.of(), new byte[0])
+        ));
+        assertEquals(404, afterStop.getStatusCode().value());
+    }
+
+    @Test
+    void failedPluginStartUnregistersWebhookHandler() throws Exception {
+        Path pluginDirectory = Files.createDirectories(tempDir.resolve("broken-webhook-plugins"));
+        buildPluginJar(
+                pluginDirectory.resolve("broken-hook.jar"),
+                "com.example.hook.BrokenWebhookPlugin",
+                """
+                package com.example.hook;
+
+                import com.m000gg.plugin.api.Plugin;
+                import com.m000gg.plugin.api.PluginContext;
+                import com.m000gg.plugin.api.spi.webhook.PluginWebhookResponse;
+
+                public class BrokenWebhookPlugin implements Plugin {
+                    @Override
+                    public String getId() {
+                        return "broken-hook";
+                    }
+
+                    @Override
+                    public void onEnable(PluginContext context) {
+                        context.registerWebhookHandler(req -> PluginWebhookResponse.ok("never"));
+                        throw new IllegalStateException("boom");
+                    }
+
+                    @Override
+                    public void onDisable() {
+                    }
+                }
+                """
+        );
+
+        PluginWebhookRegistry webhookRegistry = new PluginWebhookRegistry();
+        PluginManager manager = newManagerWithRegistries(pluginDirectory, null, null, null, webhookRegistry);
+
+        manager.startPlugins();
+        try {
+            assertTrue(webhookRegistry.find("broken-hook").isEmpty());
+            ResponseStatusException ex = assertThrows(ResponseStatusException.class, () -> manager.handleWebhook(
+                    "broken-hook",
+                    new PluginWebhookRequest("POST", "/callback", Map.of(), Map.of(), new byte[0])
+            ));
+            assertEquals(404, ex.getStatusCode().value());
         } finally {
             manager.stopPlugins();
         }

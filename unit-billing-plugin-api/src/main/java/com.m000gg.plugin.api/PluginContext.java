@@ -25,6 +25,8 @@ import com.m000gg.plugin.api.query.settings.PluginSettings;
 import com.m000gg.plugin.api.query.user.UserDirectory;
 import com.m000gg.plugin.api.spi.fx.ExchangeRateProvider;
 import com.m000gg.plugin.api.spi.payment.PaymentMethod;
+import com.m000gg.plugin.api.spi.webhook.PluginWebhookHandler;
+import com.m000gg.plugin.api.spi.webhook.PluginWebhookResponse;
 import com.m000gg.plugin.api.ui.PluginUi;
 
 import java.util.function.Consumer;
@@ -62,4 +64,9 @@ public interface PluginContext {
      * Registers a payment method supplied by this plugin.
      */
     void registerPaymentMethod(PaymentMethod method);
+
+    /**
+     * Registers a webhook handler supplied by this plugin.
+     */
+    void registerWebhookHandler(PluginWebhookHandler handler);
 }
