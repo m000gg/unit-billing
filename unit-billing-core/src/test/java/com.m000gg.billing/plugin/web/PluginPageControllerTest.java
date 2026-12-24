@@ -109,7 +109,7 @@ class PluginPageControllerTest {
             AtomicBoolean pluginCalled,
             AtomicReference<PluginPageRequest> capturedRequest
     ) {
-        PluginManager stubManager = new PluginManager(null, null, null, null, null, null, null) {
+        PluginManager stubManager = new PluginManager(null, null, null, null, null, null, null, null) {
             @Override
             public PluginPageResponse renderPage(String pluginId, PluginArea area, PluginPageRequest request) {
                 pluginCalled.set(true);

@@ -17,6 +17,7 @@
 package com.m000gg.plugin.api;
 
 import com.m000gg.plugin.api.command.balance.BalanceCharger;
+import com.m000gg.plugin.api.command.balance.BalanceTopUp;
 import com.m000gg.plugin.api.db.PluginDatabase;
 import com.m000gg.plugin.api.event.BalanceChanged;
 import com.m000gg.plugin.api.query.fx.ExchangeRateDirectory;
@@ -53,4 +54,6 @@ public interface PluginContext {
     PluginUi ui();
 
     PluginDatabase database();
+
+    BalanceTopUp balanceTopUp();
 }
