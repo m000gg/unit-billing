@@ -133,6 +133,18 @@ public class LedgerIntegrationTest {
 
     @Test
     @WithMockUser(username = "ledger_test_admin@example.com", roles = "ADMIN")
+    void showTopUpPage_NoPaymentProviders_ShowsEmptyStateHint() throws Exception {
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .get("/admin/users/{id}/topup", user.getId()))
+                .andExpect(status().isOk())
+                .andExpect(view().name("admin/topup"))
+                .andExpect(model().attribute("paymentMethods", org.hamcrest.Matchers.empty()))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("id=\"paymentMethodSelect\"")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("payment-method-empty")));
+    }
+
+    @Test
+    @WithMockUser(username = "ledger_test_admin@example.com", roles = "ADMIN")
     void applyTopUp_NegativeAmount_RejectedWithInlineError() throws Exception {
         mockMvc.perform(post("/admin/users/{id}/topup", user.getId())
                         .with(csrf())
@@ -144,6 +156,7 @@ public class LedgerIntegrationTest {
                         .param("description", "Should be rejected"))
                 .andExpect(status().isOk())
                 .andExpect(view().name("admin/topup"))
+                .andExpect(model().attribute("paymentMethods", org.hamcrest.Matchers.empty()))
                 .andExpect(model().attributeHasFieldErrors("topUpRequest", "amount"));
 
         ApplicationUser unchanged = applicationUserRepository.findById(user.getId()).orElseThrow();
@@ -163,6 +176,7 @@ public class LedgerIntegrationTest {
                         .param("description", "Inconsistent rate"))
                 .andExpect(status().isOk())
                 .andExpect(view().name("admin/topup"))
+                .andExpect(model().attribute("paymentMethods", org.hamcrest.Matchers.empty()))
                 .andExpect(model().attributeHasFieldErrors("topUpRequest", "amountInBaseCurrency"));
         ApplicationUser unchanged = applicationUserRepository.findById(user.getId()).orElseThrow();
         assertThat(unchanged.getBalance()).isEqualByComparingTo(BigDecimal.valueOf(100));

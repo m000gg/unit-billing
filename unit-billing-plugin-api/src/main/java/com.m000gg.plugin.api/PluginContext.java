@@ -24,6 +24,7 @@ import com.m000gg.plugin.api.query.fx.ExchangeRateDirectory;
 import com.m000gg.plugin.api.query.settings.PluginSettings;
 import com.m000gg.plugin.api.query.user.UserDirectory;
 import com.m000gg.plugin.api.spi.fx.ExchangeRateProvider;
+import com.m000gg.plugin.api.spi.payment.PaymentMethod;
 import com.m000gg.plugin.api.ui.PluginUi;
 
 import java.util.function.Consumer;
@@ -56,4 +57,9 @@ public interface PluginContext {
     PluginDatabase database();
 
     BalanceTopUp balanceTopUp();
+
+    /**
+     * Registers a payment method supplied by this plugin.
+     */
+    void registerPaymentMethod(PaymentMethod method);
 }

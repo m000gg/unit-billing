@@ -25,6 +25,7 @@ import com.m000gg.plugin.api.query.fx.ExchangeRateDirectory;
 import com.m000gg.plugin.api.query.settings.PluginSettings;
 import com.m000gg.plugin.api.query.user.UserDirectory;
 import com.m000gg.plugin.api.spi.fx.ExchangeRateProvider;
+import com.m000gg.plugin.api.spi.payment.PaymentMethod;
 import com.m000gg.plugin.api.ui.PluginUi;
 
 import java.util.List;
@@ -46,6 +47,7 @@ public class DefaultPluginContext implements PluginContext {
     private final PluginExchangeRateRegistry exchangeRateRegistry;
     private final AtomicBoolean active = new AtomicBoolean(true);
     private final DefaultPluginUi pluginUi = new DefaultPluginUi();
+    private final PluginPaymentMethodRegistry pluginPaymentMethodRegistry;
 
     public DefaultPluginContext(
             String pluginId,
@@ -55,7 +57,8 @@ public class DefaultPluginContext implements PluginContext {
             BalanceTopUp balanceTopUp,
             PluginDatabase pluginDatabase,
             ExchangeRateDirectory exchangeRateDirectory,
-            PluginExchangeRateRegistry exchangeRateRegistry
+            PluginExchangeRateRegistry exchangeRateRegistry,
+            PluginPaymentMethodRegistry pluginPaymentMethodRegistry
     ) {
         this.pluginId = Objects.requireNonNull(pluginId, "pluginId must not be null");
         this.userDirectory = userDirectory;
@@ -65,6 +68,7 @@ public class DefaultPluginContext implements PluginContext {
         this.pluginDatabase = pluginDatabase;
         this.exchangeRateDirectory = exchangeRateDirectory;
         this.exchangeRateRegistry = exchangeRateRegistry;
+        this.pluginPaymentMethodRegistry = pluginPaymentMethodRegistry;
     }
 
     @Override
@@ -132,5 +136,17 @@ public class DefaultPluginContext implements PluginContext {
 
     public DefaultPluginUi getPluginUi() {
         return pluginUi;
+    }
+
+    @Override
+    public void registerPaymentMethod(PaymentMethod method) {
+        Objects.requireNonNull(method, "method must not be null");
+        if (!active.get()) {
+            throw new IllegalStateException("Plugin context is no longer active");
+        }
+        if (pluginPaymentMethodRegistry == null) {
+            throw new IllegalStateException("Payment method registry is not available");
+        }
+        pluginPaymentMethodRegistry.register(pluginId, method);
     }
 }
