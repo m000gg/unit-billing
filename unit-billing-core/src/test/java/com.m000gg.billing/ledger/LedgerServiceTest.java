@@ -23,6 +23,12 @@ import com.m000gg.billing.ledger.exception.InvalidRefundTargetException;
 import com.m000gg.billing.ledger.exception.RefundExceedsOriginalChargeException;
 import com.m000gg.billing.subscribers.ApplicationUser;
 import com.m000gg.billing.subscribers.ApplicationUserRepository;
+import com.m000gg.plugin.api.command.balance.ChargeRequest;
+import com.m000gg.plugin.api.command.balance.ChargeResult;
+import com.m000gg.plugin.api.command.balance.ChargeStatus;
+import com.m000gg.plugin.api.command.balance.topup.TopUpRequest;
+import com.m000gg.plugin.api.command.balance.topup.TopUpResult;
+import com.m000gg.plugin.api.command.balance.topup.TopUpStatus;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -459,5 +465,129 @@ public class LedgerServiceTest {
         ArgumentCaptor<UUID> subscriberIdCaptor = ArgumentCaptor.forClass(UUID.class);
         verify(ledgerEntryRepository).search(subscriberIdCaptor.capture(), any(), isNull(), isNull(), isNull(), eq(pageable));
         assertThat(subscriberIdCaptor.getValue()).isEqualTo(subscriberId);
+    }
+
+    @Test
+    void findExistingPluginTopUp_whenExistingEntryIsPluginPayment_returnsSuccess() {
+        String key = "plugin:topup-1";
+        LedgerEntry entry = new LedgerEntry();
+        entry.setId(UUID.randomUUID());
+        entry.setSubscriberId(user.getId());
+        entry.setType(EntryType.PAYMENT);
+        entry.setSource(EntrySource.PLUGIN);
+        entry.setAmount(new BigDecimal("10.00"));
+        entry.setAmountInBaseCurrency(new BigDecimal("10.00"));
+        entry.setUserCurrency("USD");
+        entry.setExchangeRate(BigDecimal.ONE);
+        when(ledgerEntryRepository.findByIdempotencyKey(key)).thenReturn(Optional.of(entry));
+
+        Optional<TopUpResult> result = ledgerService.findExistingPluginTopUp(
+                new TopUpRequest(user.getId(), new BigDecimal("10.00"), "USD", key, "Top-up"));
+
+        assertThat(result).isPresent();
+        assertThat(result.get().status()).isEqualTo(TopUpStatus.SUCCESS);
+        assertThat(result.get().ledgerEntryId()).isEqualTo(entry.getId());
+    }
+
+    @Test
+    void findExistingPluginTopUp_whenExistingEntryIsCharge_throwsIllegalArgumentException() {
+        String key = "shared-key-1";
+        LedgerEntry existingCharge = new LedgerEntry();
+        existingCharge.setId(UUID.randomUUID());
+        existingCharge.setSubscriberId(user.getId());
+        existingCharge.setType(EntryType.CHARGE);
+        existingCharge.setSource(EntrySource.PLUGIN);
+        existingCharge.setAmount(new BigDecimal("10.00"));
+        existingCharge.setAmountInBaseCurrency(new BigDecimal("10.00"));
+        existingCharge.setUserCurrency("USD");
+        existingCharge.setExchangeRate(BigDecimal.ONE);
+        when(ledgerEntryRepository.findByIdempotencyKey(key)).thenReturn(Optional.of(existingCharge));
+
+        TopUpRequest request = new TopUpRequest(user.getId(), new BigDecimal("10.00"), "USD", key, "Top-up");
+
+        assertThatThrownBy(() -> ledgerService.findExistingPluginTopUp(request))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void findExistingPluginTopUp_whenExistingEntryIsNotFromPlugin_throwsIllegalArgumentException() {
+        String key = "shared-key-admin-1";
+        LedgerEntry adminPayment = new LedgerEntry();
+        adminPayment.setId(UUID.randomUUID());
+        adminPayment.setSubscriberId(user.getId());
+        adminPayment.setType(EntryType.PAYMENT);
+        adminPayment.setSource(EntrySource.ADMIN);
+        adminPayment.setAmount(new BigDecimal("10.00"));
+        adminPayment.setAmountInBaseCurrency(new BigDecimal("10.00"));
+        adminPayment.setUserCurrency("USD");
+        adminPayment.setExchangeRate(BigDecimal.ONE);
+        when(ledgerEntryRepository.findByIdempotencyKey(key)).thenReturn(Optional.of(adminPayment));
+
+        TopUpRequest request = new TopUpRequest(user.getId(), new BigDecimal("10.00"), "USD", key, "Top-up");
+
+        assertThatThrownBy(() -> ledgerService.findExistingPluginTopUp(request))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void findExistingPluginCharge_whenExistingEntryIsPluginCharge_returnsSuccess() {
+        String key = "plugin:charge-1";
+        LedgerEntry entry = new LedgerEntry();
+        entry.setId(UUID.randomUUID());
+        entry.setSubscriberId(user.getId());
+        entry.setType(EntryType.CHARGE);
+        entry.setSource(EntrySource.PLUGIN);
+        entry.setAmount(new BigDecimal("10.00"));
+        entry.setAmountInBaseCurrency(new BigDecimal("10.00"));
+        entry.setUserCurrency("USD");
+        entry.setExchangeRate(BigDecimal.ONE);
+        when(ledgerEntryRepository.findByIdempotencyKey(key)).thenReturn(Optional.of(entry));
+
+        Optional<ChargeResult> result = ledgerService.findExistingPluginCharge(
+                new ChargeRequest(user.getId(), new BigDecimal("10.00"), key, "Charge"));
+
+        assertThat(result).isPresent();
+        assertThat(result.get().status()).isEqualTo(ChargeStatus.SUCCESS);
+        assertThat(result.get().ledgerEntryId()).isEqualTo(entry.getId());
+    }
+
+    @Test
+    void findExistingPluginCharge_whenExistingEntryIsPayment_throwsIllegalArgumentException() {
+        String key = "shared-key-2";
+        LedgerEntry existingPayment = new LedgerEntry();
+        existingPayment.setId(UUID.randomUUID());
+        existingPayment.setSubscriberId(user.getId());
+        existingPayment.setType(EntryType.PAYMENT);
+        existingPayment.setSource(EntrySource.PLUGIN);
+        existingPayment.setAmount(new BigDecimal("10.00"));
+        existingPayment.setAmountInBaseCurrency(new BigDecimal("10.00"));
+        existingPayment.setUserCurrency("USD");
+        existingPayment.setExchangeRate(BigDecimal.ONE);
+        when(ledgerEntryRepository.findByIdempotencyKey(key)).thenReturn(Optional.of(existingPayment));
+
+        ChargeRequest request = new ChargeRequest(user.getId(), new BigDecimal("10.00"), key, "Charge");
+
+        assertThatThrownBy(() -> ledgerService.findExistingPluginCharge(request))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void findExistingPluginCharge_whenExistingEntryIsNotFromPlugin_throwsIllegalArgumentException() {
+        String key = "shared-key-admin-2";
+        LedgerEntry adminCharge = new LedgerEntry();
+        adminCharge.setId(UUID.randomUUID());
+        adminCharge.setSubscriberId(user.getId());
+        adminCharge.setType(EntryType.CHARGE);
+        adminCharge.setSource(EntrySource.ADMIN);
+        adminCharge.setAmount(new BigDecimal("10.00"));
+        adminCharge.setAmountInBaseCurrency(new BigDecimal("10.00"));
+        adminCharge.setUserCurrency("USD");
+        adminCharge.setExchangeRate(BigDecimal.ONE);
+        when(ledgerEntryRepository.findByIdempotencyKey(key)).thenReturn(Optional.of(adminCharge));
+
+        ChargeRequest request = new ChargeRequest(user.getId(), new BigDecimal("10.00"), key, "Charge");
+
+        assertThatThrownBy(() -> ledgerService.findExistingPluginCharge(request))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 }

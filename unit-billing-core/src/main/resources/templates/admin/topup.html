@@ -55,6 +55,30 @@
 
     <div class="profile-card">
 
+        <div class="form-section payment-method-section">
+            <h4 class="section-title" th:text="#{admin.topUp.section.method}">Payment method</h4>
+
+            <div class="data-group data-group-full">
+                <label for="paymentMethodSelect" th:text="#{admin.topUp.paymentMethod.label}">Top-up provider</label>
+                <select id="paymentMethodSelect" class="data-input payment-method-select">
+                    <option value="" selected th:text="#{admin.topUp.paymentMethod.manual}">Manual top-up</option>
+                    <option th:each="pm : ${paymentMethods}"
+                            th:value="${pm.href()}"
+                            th:text="${pm.title()}">PrivatBank</option>
+                    <option th:if="${paymentMethods == null or #lists.isEmpty(paymentMethods)}"
+                            value=""
+                            disabled
+                            th:text="#{admin.topUp.paymentMethod.empty}">No external payment providers available</option>
+                </select>
+                <span class="field-hint payment-method-empty"
+                      th:if="${paymentMethods == null or #lists.isEmpty(paymentMethods)}"
+                      th:text="#{admin.topUp.paymentMethod.empty}">No external payment providers available</span>
+                <span class="field-hint"
+                      th:if="${paymentMethods != null and !#lists.isEmpty(paymentMethods)}"
+                      th:text="#{admin.topUp.paymentMethod.hint}">Select a payment provider to continue in its interface, or apply a manual top-up below.</span>
+            </div>
+        </div>
+
         <form th:action="@{/admin/users/{id}/topup(id=${user?.id} ?: 0)}" th:object="${topUpRequest}"
               method="post" id="topupForm" onsubmit="return confirmTopUp(event)" novalidate>
             <input type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}" />
@@ -193,6 +217,15 @@
     });
 
     rateInput.addEventListener('input', recalcOnRateChange);
+
+    const paymentMethodSelect = document.getElementById('paymentMethodSelect');
+    if (paymentMethodSelect) {
+        paymentMethodSelect.addEventListener('change', () => {
+            if (paymentMethodSelect.value) {
+                window.location.assign(paymentMethodSelect.value);
+            }
+        });
+    }
 
     function confirmTopUp(e) {
         const amount = amountInput.value;

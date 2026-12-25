@@ -27,6 +27,7 @@ import com.m000gg.billing.ledger.exception.ExchangeRateMismatchException;
 import com.m000gg.billing.ledger.exception.InsufficientBalanceException;
 import com.m000gg.billing.ledger.exception.InvalidRefundTargetException;
 import com.m000gg.billing.ledger.exception.RefundExceedsOriginalChargeException;
+import com.m000gg.billing.plugin.PluginManager;
 import com.m000gg.billing.settings.SystemSettingService;
 import com.m000gg.billing.subscribers.ApplicationUser;
 import com.m000gg.billing.subscribers.ApplicationUserManagementService;
@@ -63,16 +64,18 @@ public class LedgerEntryAdminController {
     @Autowired
     private MessageSource messageSource;
 
+    @Autowired
+    private PluginManager pluginManager;
+
     @GetMapping("/{id}/topup")
-    public String showManualTopUpPage(@PathVariable UUID id, Model model) {
+    public String showManualTopUpPage(@PathVariable UUID id, Model model, Locale locale) {
         ApplicationUser user = applicationUserManagementService.findApplicationUserById(id);
         String baseCurrency = systemSettingService.getBaseCurrency();
         TopUpRequestDto topUpRequestDto = new TopUpRequestDto();
         topUpRequestDto.setUserCurrency(user.getUserCurrency());
         topUpRequestDto.setBaseCurrency(baseCurrency);
         model.addAttribute("topUpRequest", topUpRequestDto);
-        model.addAttribute("user", user);
-        model.addAttribute("baseCurrency", baseCurrency);
+        populateTopUpModel(model, user, baseCurrency, locale);
         return "admin/topup";
     }
 
@@ -93,8 +96,7 @@ public class LedgerEntryAdminController {
         topUpRequestDto.setBaseCurrency(baseCurrency);
 
         if (bindingResult.hasErrors()) {
-            model.addAttribute("user", user);
-            model.addAttribute("baseCurrency", baseCurrency);
+            populateTopUpModel(model, user, baseCurrency, locale);
             return "admin/topup";
         }
 
@@ -103,17 +105,21 @@ public class LedgerEntryAdminController {
         } catch (ExchangeRateMismatchException ex) {
             String message = messageSource.getMessage(ex.getMessageKey(), ex.getArgs(), ex.getMessage(), locale);
             bindingResult.rejectValue("amountInBaseCurrency", "exchangeRate.mismatch", message);
-            model.addAttribute("user", user);
-            model.addAttribute("baseCurrency", baseCurrency);
+            populateTopUpModel(model, user, baseCurrency, locale);
             return "admin/topup";
         } catch (ObjectOptimisticLockingFailureException ex) {
             String message = messageSource.getMessage("errors.common.concurrentUpdate", null, locale);
             model.addAttribute("errorMessage", message);
-            model.addAttribute("user", user);
-            model.addAttribute("baseCurrency", baseCurrency);
+            populateTopUpModel(model, user, baseCurrency, locale);
             return "admin/topup";
         }
         return "redirect:/admin/users/profile/" + id;
+    }
+
+    private void populateTopUpModel(Model model, ApplicationUser user, String baseCurrency, Locale locale) {
+        model.addAttribute("user", user);
+        model.addAttribute("baseCurrency", baseCurrency);
+        model.addAttribute("paymentMethods", pluginManager.getPaymentMethods(user.getId(), locale));
     }
 
     @GetMapping("/{id}/bill")

@@ -17,12 +17,16 @@
 package com.m000gg.plugin.api;
 
 import com.m000gg.plugin.api.command.balance.BalanceCharger;
+import com.m000gg.plugin.api.command.balance.BalanceTopUp;
 import com.m000gg.plugin.api.db.PluginDatabase;
 import com.m000gg.plugin.api.event.BalanceChanged;
 import com.m000gg.plugin.api.query.fx.ExchangeRateDirectory;
 import com.m000gg.plugin.api.query.settings.PluginSettings;
 import com.m000gg.plugin.api.query.user.UserDirectory;
 import com.m000gg.plugin.api.spi.fx.ExchangeRateProvider;
+import com.m000gg.plugin.api.spi.payment.PaymentMethod;
+import com.m000gg.plugin.api.spi.webhook.PluginWebhookHandler;
+import com.m000gg.plugin.api.spi.webhook.PluginWebhookResponse;
 import com.m000gg.plugin.api.ui.PluginUi;
 
 import java.util.function.Consumer;
@@ -53,4 +57,16 @@ public interface PluginContext {
     PluginUi ui();
 
     PluginDatabase database();
+
+    BalanceTopUp balanceTopUp();
+
+    /**
+     * Registers a payment method supplied by this plugin.
+     */
+    void registerPaymentMethod(PaymentMethod method);
+
+    /**
+     * Registers a webhook handler supplied by this plugin.
+     */
+    void registerWebhookHandler(PluginWebhookHandler handler);
 }

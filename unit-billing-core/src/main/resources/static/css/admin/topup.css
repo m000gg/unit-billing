@@ -502,3 +502,23 @@ select.data-input {
     color: var(--text-secondary);
     font-weight: 500;
 }
+
+/* ---------- Payment method dropdown ---------- */
+
+.payment-method-section {
+    padding-bottom: 10px;
+    border-bottom: 1px dashed var(--border);
+}
+
+.payment-method-select {
+    font-weight: 600;
+    padding-right: 36px;
+}
+
+.payment-method-select option:disabled {
+    color: #9ca0b0;
+}
+
+.payment-method-empty {
+    color: #9ca0b0;
+}

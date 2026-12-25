@@ -29,7 +29,7 @@
 
     <groupId>com.m000gg</groupId>
     <artifactId>unit-billing</artifactId>
-    <version>0.2.4-SNAPSHOT</version>
+    <version>0.2.6-SNAPSHOT</version>
     <packaging>pom</packaging>
 
     <name>unit-billing</name>
@@ -42,5 +42,7 @@
 
     <properties>
         <java.version>25</java.version>
+        <passay.version>1.6.4</passay.version>
+        <springdoc-openapi.version>2.8.4</springdoc-openapi.version>
     </properties>
 </project>

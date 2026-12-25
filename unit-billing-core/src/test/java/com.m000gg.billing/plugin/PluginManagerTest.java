@@ -18,11 +18,15 @@ package com.m000gg.billing.plugin;
 
 import com.m000gg.billing.plugin.context.DefaultExchangeRateDirectory;
 import com.m000gg.billing.plugin.context.PluginExchangeRateRegistry;
+import com.m000gg.billing.plugin.context.PluginPaymentMethodRegistry;
+import com.m000gg.billing.plugin.context.PluginWebhookRegistry;
 import com.m000gg.billing.plugin.db.PluginDatabaseFactory;
 import com.m000gg.billing.settings.SystemSettingService;
 import com.m000gg.plugin.api.db.PluginDatabase;
 import com.m000gg.plugin.api.query.fx.ExchangeRate;
 import com.m000gg.plugin.api.query.fx.ExchangeRateDirectory;
+import com.m000gg.plugin.api.spi.webhook.PluginWebhookRequest;
+import com.m000gg.plugin.api.spi.webhook.PluginWebhookResponse;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -42,6 +46,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 
@@ -91,7 +96,7 @@ class PluginManagerTest {
     }
 
     private static PluginManager newEmptyManager() {
-        return new PluginManager(null, null, null, null, null, null, null);
+        return new PluginManager(null, null, null, null, null, null, null, null, null, null);
     }
 
     @Test
@@ -353,6 +358,25 @@ class PluginManagerTest {
             ExchangeRateDirectory directory,
             PluginExchangeRateRegistry registry
     ) throws ReflectiveOperationException {
+        return newManagerWithRegistries(pluginDirectory, directory, registry, null);
+    }
+
+    private static PluginManager newManagerWithRegistries(
+            Path pluginDirectory,
+            ExchangeRateDirectory directory,
+            PluginExchangeRateRegistry registry,
+            PluginPaymentMethodRegistry paymentMethodRegistry
+    ) throws ReflectiveOperationException {
+        return newManagerWithRegistries(pluginDirectory, directory, registry, paymentMethodRegistry, null);
+    }
+
+    private static PluginManager newManagerWithRegistries(
+            Path pluginDirectory,
+            ExchangeRateDirectory directory,
+            PluginExchangeRateRegistry registry,
+            PluginPaymentMethodRegistry paymentMethodRegistry,
+            PluginWebhookRegistry webhookRegistry
+    ) throws ReflectiveOperationException {
         PluginMigrationRunner noOpMigrations = new PluginMigrationRunner(null, null) {
             @Override
             public int migrate(String pluginId, ClassLoader pluginClassLoader) {
@@ -369,13 +393,17 @@ class PluginManagerTest {
                 null,
                 new PluginProperties(),
                 null,
+                null,
                 directory,
                 registry,
                 noOpMigrations,
-                noOpDatabaseFactory
+                noOpDatabaseFactory,
+                paymentMethodRegistry,
+                webhookRegistry
         );
         setField(manager, "pluginDirectory", pluginDirectory.toString());
         setField(manager, "eventQueueCapacity", 4);
+        setField(manager, "defaultLocale", "en");
         return manager;
     }
 
@@ -412,9 +440,9 @@ class PluginManagerTest {
             jarOut.write((className + "\n").getBytes(StandardCharsets.UTF_8));
             jarOut.closeEntry();
 
-            for (Map.Entry<String, String> resource : resources.entrySet()) {
-                jarOut.putNextEntry(new JarEntry(resource.getKey()));
-                jarOut.write(resource.getValue().getBytes(StandardCharsets.UTF_8));
+            for (Map.Entry<String, String> entry : resources.entrySet()) {
+                jarOut.putNextEntry(new JarEntry(entry.getKey()));
+                jarOut.write(entry.getValue().getBytes(StandardCharsets.UTF_8));
                 jarOut.closeEntry();
             }
 
@@ -606,5 +634,312 @@ class PluginManagerTest {
         PluginManager manager = newEmptyManager();
 
         assertTrue(manager.readAsset("unknown", "style.css").isEmpty());
+    }
+
+    @Test
+    void paymentMethodsAreEmptyWhenNoPluginsOrRegistry() {
+        PluginManager manager = newEmptyManager();
+
+        assertTrue(manager.getPaymentMethods(UUID.randomUUID(), Locale.ENGLISH).isEmpty());
+    }
+
+    @Test
+    void getPaymentMethodsLocalizesSortsFiltersByAdminHandlerAndUnregistersOnStop() throws Exception {
+        Path pluginDirectory = Files.createDirectories(tempDir.resolve("payment-plugins"));
+        buildPluginJar(
+                pluginDirectory.resolve("a-alpha-pay.jar"),
+                "com.example.pay.AlphaPayPlugin",
+                """
+                package com.example.pay;
+
+                import com.m000gg.plugin.api.Plugin;
+                import com.m000gg.plugin.api.PluginContext;
+                import com.m000gg.plugin.api.spi.payment.PaymentMethod;
+                import com.m000gg.plugin.api.ui.PluginPageResponse;
+
+                public class AlphaPayPlugin implements Plugin {
+                    @Override
+                    public String getId() {
+                        return "alpha-pay";
+                    }
+
+                    @Override
+                    public void onEnable(PluginContext context) {
+                        context.ui().registerAdminPages(req -> PluginPageResponse.html("Pay", "<p>ok</p>"));
+                        context.registerPaymentMethod(new PaymentMethod("card", "{{i18n:method.card}}", "/topup/card"));
+                        context.registerPaymentMethod(new PaymentMethod("terminal", "{{i18n:method.terminal}}", "/topup/terminal"));
+                    }
+
+                    @Override
+                    public void onDisable() {
+                    }
+                }
+                """,
+                Map.of(
+                        "i18n/messages_en.properties", "method.card=Zebra Card\nmethod.terminal=Alpha Terminal\n",
+                        "i18n/messages_uk.properties", "method.card=Картка\nmethod.terminal=Термінал\n"
+                )
+        );
+        buildPluginJar(
+                pluginDirectory.resolve("b-no-admin-ui.jar"),
+                "com.example.pay.NoUiPayPlugin",
+                """
+                package com.example.pay;
+
+                import com.m000gg.plugin.api.Plugin;
+                import com.m000gg.plugin.api.PluginContext;
+                import com.m000gg.plugin.api.spi.payment.PaymentMethod;
+
+                public class NoUiPayPlugin implements Plugin {
+                    @Override
+                    public String getId() {
+                        return "no-ui-pay";
+                    }
+
+                    @Override
+                    public void onEnable(PluginContext context) {
+                        context.registerPaymentMethod(new PaymentMethod("hidden", "Hidden Pay", "/hidden"));
+                    }
+
+                    @Override
+                    public void onDisable() {
+                    }
+                }
+                """
+        );
+
+        PluginPaymentMethodRegistry paymentRegistry = new PluginPaymentMethodRegistry();
+        PluginManager manager = newManagerWithRegistries(pluginDirectory, null, null, paymentRegistry);
+
+        manager.startPlugins();
+        try {
+            UUID userId = UUID.randomUUID();
+            List<PluginManager.PaymentMethodItem> english = manager.getPaymentMethods(userId, Locale.ENGLISH);
+            assertEquals(List.of(
+                    new PluginManager.PaymentMethodItem(
+                            "alpha-pay",
+                            "terminal",
+                            "Alpha Terminal",
+                            "/admin/plugins/alpha-pay/topup/terminal?userId=" + userId
+                    ),
+                    new PluginManager.PaymentMethodItem(
+                            "alpha-pay",
+                            "card",
+                            "Zebra Card",
+                            "/admin/plugins/alpha-pay/topup/card?userId=" + userId
+                    )
+            ), english);
+
+            List<PluginManager.PaymentMethodItem> ukrainian = manager.getPaymentMethods(userId, Locale.of("uk"));
+            assertEquals(List.of("Картка", "Термінал"),
+                    ukrainian.stream().map(PluginManager.PaymentMethodItem::title).toList());
+        } finally {
+            manager.stopPlugins();
+        }
+
+        assertTrue(paymentRegistry.getAll().isEmpty());
+        assertTrue(manager.getPaymentMethods(UUID.randomUUID(), Locale.ENGLISH).isEmpty());
+    }
+
+    @Test
+    void failedPluginStartUnregistersRegisteredPaymentMethods() throws Exception {
+        Path pluginDirectory = Files.createDirectories(tempDir.resolve("broken-payment-plugins"));
+        buildPluginJar(
+                pluginDirectory.resolve("broken-pay.jar"),
+                "com.example.pay.BrokenPayPlugin",
+                """
+                package com.example.pay;
+
+                import com.m000gg.plugin.api.Plugin;
+                import com.m000gg.plugin.api.PluginContext;
+                import com.m000gg.plugin.api.spi.payment.PaymentMethod;
+                import com.m000gg.plugin.api.ui.PluginPageResponse;
+
+                public class BrokenPayPlugin implements Plugin {
+                    @Override
+                    public String getId() {
+                        return "broken-pay";
+                    }
+
+                    @Override
+                    public void onEnable(PluginContext context) {
+                        context.ui().registerAdminPages(req -> PluginPageResponse.html("Broken", "<p>fail</p>"));
+                        context.registerPaymentMethod(new PaymentMethod("broken", "Broken", "/broken"));
+                        throw new IllegalStateException("boom");
+                    }
+
+                    @Override
+                    public void onDisable() {
+                    }
+                }
+                """
+        );
+
+        PluginPaymentMethodRegistry paymentRegistry = new PluginPaymentMethodRegistry();
+        PluginManager manager = newManagerWithRegistries(pluginDirectory, null, null, paymentRegistry);
+
+        manager.startPlugins();
+        try {
+            assertTrue(paymentRegistry.getAll().isEmpty());
+            assertTrue(manager.getPaymentMethods(UUID.randomUUID(), Locale.ENGLISH).isEmpty());
+        } finally {
+            manager.stopPlugins();
+        }
+    }
+
+    @Test
+    void handleWebhookThrowsNotFoundWhenPluginOrRegistryIsMissing() {
+        PluginManager manager = newEmptyManager();
+        PluginWebhookRequest request = new PluginWebhookRequest("POST", "/callback", Map.of(), Map.of(), new byte[0]);
+
+        ResponseStatusException unknown = assertThrows(ResponseStatusException.class,
+                () -> manager.handleWebhook("unknown", request));
+        ResponseStatusException blank = assertThrows(ResponseStatusException.class,
+                () -> manager.handleWebhook(" ", request));
+
+        assertEquals(404, unknown.getStatusCode().value());
+        assertEquals(404, blank.getStatusCode().value());
+    }
+
+    @Test
+    void handleWebhookDispatchesWithPluginClassLoaderAndUnregistersOnStop() throws Exception {
+        Path pluginDirectory = Files.createDirectories(tempDir.resolve("webhook-plugins"));
+        buildPluginJar(
+                pluginDirectory.resolve("hook-ok.jar"),
+                "com.example.hook.OkWebhookPlugin",
+                """
+                package com.example.hook;
+
+                import com.m000gg.plugin.api.Plugin;
+                import com.m000gg.plugin.api.PluginContext;
+                import com.m000gg.plugin.api.spi.webhook.PluginWebhookResponse;
+                import java.io.IOException;
+                import java.io.InputStream;
+                import java.nio.charset.StandardCharsets;
+
+                public class OkWebhookPlugin implements Plugin {
+                    @Override
+                    public String getId() {
+                        return "hook-ok";
+                    }
+
+                    @Override
+                    public void onEnable(PluginContext context) {
+                        context.registerWebhookHandler(req -> {
+                            ClassLoader tccl = Thread.currentThread().getContextClassLoader();
+                            if (tccl != getClass().getClassLoader()) {
+                                return PluginWebhookResponse.status(500, "wrong tccl");
+                            }
+                            if ("/boom".equals(req.path())) {
+                                throw new IllegalStateException("secret-internal-msg");
+                            }
+                            if ("/null".equals(req.path())) {
+                                return null;
+                            }
+                            try (InputStream in = tccl.getResourceAsStream("webhook/marker.txt")) {
+                                String marker = in == null ? "missing" : new String(in.readAllBytes(), StandardCharsets.UTF_8).trim();
+                                return PluginWebhookResponse.ok(marker + ":" + req.path());
+                            } catch (IOException e) {
+                                throw new RuntimeException(e);
+                            }
+                        });
+                    }
+
+                    @Override
+                    public void onDisable() {
+                    }
+                }
+                """,
+                Map.of("webhook/marker.txt", "plugin-tccl-ok\n")
+        );
+
+        PluginWebhookRegistry webhookRegistry = new PluginWebhookRegistry();
+        PluginManager manager = newManagerWithRegistries(pluginDirectory, null, null, null, webhookRegistry);
+
+        ClassLoader beforeTccl = Thread.currentThread().getContextClassLoader();
+        manager.startPlugins();
+        try {
+            assertTrue(webhookRegistry.find("hook-ok").isPresent());
+
+            PluginWebhookResponse ok = manager.handleWebhook(
+                    "hook-ok",
+                    new PluginWebhookRequest("POST", "/callback", Map.of(), Map.of(), new byte[0])
+            );
+            assertEquals(200, ok.statusCode());
+            assertEquals("plugin-tccl-ok:/callback", new String(ok.body(), StandardCharsets.UTF_8));
+            assertSame(beforeTccl, Thread.currentThread().getContextClassLoader());
+
+            ResponseStatusException boom = assertThrows(ResponseStatusException.class, () -> manager.handleWebhook(
+                    "hook-ok",
+                    new PluginWebhookRequest("POST", "/boom", Map.of(), Map.of(), new byte[0])
+            ));
+            assertEquals(500, boom.getStatusCode().value());
+            assertNull(boom.getReason());
+            assertSame(beforeTccl, Thread.currentThread().getContextClassLoader());
+
+            ResponseStatusException nullResp = assertThrows(ResponseStatusException.class, () -> manager.handleWebhook(
+                    "hook-ok",
+                    new PluginWebhookRequest("POST", "/null", Map.of(), Map.of(), new byte[0])
+            ));
+            assertEquals(500, nullResp.getStatusCode().value());
+            assertSame(beforeTccl, Thread.currentThread().getContextClassLoader());
+        } finally {
+            manager.stopPlugins();
+        }
+
+        assertTrue(webhookRegistry.find("hook-ok").isEmpty());
+        ResponseStatusException afterStop = assertThrows(ResponseStatusException.class, () -> manager.handleWebhook(
+                "hook-ok",
+                new PluginWebhookRequest("POST", "/callback", Map.of(), Map.of(), new byte[0])
+        ));
+        assertEquals(404, afterStop.getStatusCode().value());
+    }
+
+    @Test
+    void failedPluginStartUnregistersWebhookHandler() throws Exception {
+        Path pluginDirectory = Files.createDirectories(tempDir.resolve("broken-webhook-plugins"));
+        buildPluginJar(
+                pluginDirectory.resolve("broken-hook.jar"),
+                "com.example.hook.BrokenWebhookPlugin",
+                """
+                package com.example.hook;
+
+                import com.m000gg.plugin.api.Plugin;
+                import com.m000gg.plugin.api.PluginContext;
+                import com.m000gg.plugin.api.spi.webhook.PluginWebhookResponse;
+
+                public class BrokenWebhookPlugin implements Plugin {
+                    @Override
+                    public String getId() {
+                        return "broken-hook";
+                    }
+
+                    @Override
+                    public void onEnable(PluginContext context) {
+                        context.registerWebhookHandler(req -> PluginWebhookResponse.ok("never"));
+                        throw new IllegalStateException("boom");
+                    }
+
+                    @Override
+                    public void onDisable() {
+                    }
+                }
+                """
+        );
+
+        PluginWebhookRegistry webhookRegistry = new PluginWebhookRegistry();
+        PluginManager manager = newManagerWithRegistries(pluginDirectory, null, null, null, webhookRegistry);
+
+        manager.startPlugins();
+        try {
+            assertTrue(webhookRegistry.find("broken-hook").isEmpty());
+            ResponseStatusException ex = assertThrows(ResponseStatusException.class, () -> manager.handleWebhook(
+                    "broken-hook",
+                    new PluginWebhookRequest("POST", "/callback", Map.of(), Map.of(), new byte[0])
+            ));
+            assertEquals(404, ex.getStatusCode().value());
+        } finally {
+            manager.stopPlugins();
+        }
     }
 }
