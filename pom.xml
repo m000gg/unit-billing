@@ -42,5 +42,7 @@
 
     <properties>
         <java.version>25</java.version>
+        <passay.version>1.6.4</passay.version>
+        <springdoc-openapi.version>2.8.4</springdoc-openapi.version>
     </properties>
 </project>
