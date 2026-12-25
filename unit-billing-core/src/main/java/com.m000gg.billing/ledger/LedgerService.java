@@ -203,9 +203,12 @@ public class LedgerService {
             return Optional.empty();
         }
         LedgerEntry entry = existing.get();
-        if (!entry.getSubscriberId().equals(request.subscriberId())
+        if (entry.getType() != EntryType.CHARGE
+                || entry.getSource() != EntrySource.PLUGIN
+                || !entry.getSubscriberId().equals(request.subscriberId())
                 || entry.getAmountInBaseCurrency().compareTo(request.amount()) != 0) {
-            throw new IllegalArgumentException("Idempotency key reused with different subscriber or amount");
+            throw new IllegalArgumentException(
+                    "Idempotency key reused with different operation, subscriber, or amount");
         }
         return Optional.of(new ChargeResult(
                 ChargeStatus.SUCCESS,
@@ -265,10 +268,13 @@ public class LedgerService {
             return Optional.empty();
         }
         LedgerEntry entry = existing.get();
-        if (!entry.getSubscriberId().equals(request.subscriberId())
+        if (entry.getType() != EntryType.PAYMENT
+                || entry.getSource() != EntrySource.PLUGIN
+                || !entry.getSubscriberId().equals(request.subscriberId())
                 || entry.getAmount().compareTo(request.amount()) != 0
                 || !entry.getUserCurrency().equalsIgnoreCase(request.currency())) {
-            throw new IllegalArgumentException("Idempotency key reused with different subscriber, amount, or currency");
+            throw new IllegalArgumentException(
+                    "Idempotency key reused with different operation, subscriber, amount, or currency");
         }
         return Optional.of(new TopUpResult(TopUpStatus.SUCCESS, entry.getId(), entry.getAmount(), entry.getUserCurrency(), entry.getExchangeRate()));
     }

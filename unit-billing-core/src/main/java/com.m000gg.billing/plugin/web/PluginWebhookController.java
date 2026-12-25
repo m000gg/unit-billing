@@ -51,10 +51,9 @@ public class PluginWebhookController {
         String path = extractRelativePath(pluginId, request);
         byte[] body = readBodyWithLimit(request.getInputStream());
         Map<String, List<String>> headers = extractHeaders(request);
-        Map<String, List<String>> parameters = extractParameters(request, body);
-
         PluginWebhookRequest webhookRequest;
         try {
+            Map<String, List<String>> parameters = extractParameters(request, body);
             webhookRequest = new PluginWebhookRequest(
                     request.getMethod(),
                     path,

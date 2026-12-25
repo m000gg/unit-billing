@@ -24,9 +24,11 @@ import com.m000gg.billing.settings.SystemSettingService;
 import com.m000gg.billing.subscribers.ApplicationUser;
 import com.m000gg.billing.subscribers.ApplicationUserRepository;
 import com.m000gg.plugin.api.command.balance.BalanceCharger;
+import com.m000gg.plugin.api.command.balance.BalanceTopUp;
 import com.m000gg.plugin.api.command.balance.ChargeRequest;
 import com.m000gg.plugin.api.command.balance.ChargeResult;
 import com.m000gg.plugin.api.command.balance.ChargeStatus;
+import com.m000gg.plugin.api.command.balance.topup.TopUpRequest;
 import com.m000gg.plugin.api.event.BalanceChanged;
 import com.m000gg.plugin.api.query.fx.ExchangeRate;
 import org.junit.jupiter.api.AfterEach;
@@ -66,6 +68,9 @@ public class BalanceChargerIntegrationTest {
 
     @Autowired
     private BalanceCharger balanceCharger;
+
+    @Autowired
+    private BalanceTopUp balanceTopUp;
 
     @Autowired
     private LedgerService ledgerService;
@@ -229,6 +234,19 @@ public class BalanceChargerIntegrationTest {
                 .isInstanceOf(IllegalArgumentException.class);
 
         assertThat(balanceOf(other)).isEqualByComparingTo("100.00");
+    }
+
+    @Test
+    void charge_KeyAlreadyUsedByTopUp_ThrowsAndDoesNotCharge() {
+        String key = key();
+        balanceTopUp.credit(new TopUpRequest(user.getId(), new BigDecimal("10.00"), "USD", key, "Test plugin top-up"));
+
+        assertThatThrownBy(() -> balanceCharger.charge(request(user.getId(), "10.00", key)))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        assertThat(balanceOf(user)).isEqualByComparingTo("110.00");
+        assertThat(entriesOf(user)).isEqualTo(1);
+        assertThat(events.stream(BalanceChanged.class).count()).isEqualTo(1);
     }
 
     @Test
